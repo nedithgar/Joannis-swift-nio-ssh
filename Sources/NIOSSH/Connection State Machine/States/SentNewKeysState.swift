@@ -39,9 +39,10 @@ extension SSHConnectionStateMachine {
 
         let connectionAttributes: SSHConnectionStateMachine.Attributes
 
-        init(keyExchangeState state: KeyExchangeState,
-             loop: EventLoop)
-        {
+        init(
+            keyExchangeState state: KeyExchangeState,
+            loop: EventLoop
+        ) {
             self.role = state.role
             self.parser = state.parser
             self.serializer = state.serializer
@@ -50,10 +51,16 @@ extension SSHConnectionStateMachine {
 
             // We force unwrap the session ID here because it's programmer error to not have it at this stage.
             self.sessionIdentifier = self.keyExchangeStateMachine.sessionID!
-            self.userAuthStateMachine = UserAuthenticationStateMachine(role: self.role,
-                                                                       loop: loop,
-                                                                       sessionID: self.sessionIdentifier)
+            self.userAuthStateMachine = UserAuthenticationStateMachine(
+                role: self.role,
+                loop: loop,
+                sessionID: self.sessionIdentifier
+            )
             self.connectionAttributes = state.connectionAttributes
+        }
+
+        mutating func bufferInboundData(_ data: inout ByteBuffer) {
+            self.parser.append(bytes: &data)
         }
     }
 }

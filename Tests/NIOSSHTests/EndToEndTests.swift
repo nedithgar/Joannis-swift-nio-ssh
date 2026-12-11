@@ -13,31 +13,38 @@
 //===----------------------------------------------------------------------===//
 
 import Crypto
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOEmbedded
 import NIOFoundationCompat
-@testable import NIOSSH
 import XCTest
+
+@testable import NIOSSH
 
 enum EndToEndTestError: Error {
     case unableToCreateChildChannel, invalidCustomPublicKey, invalidCustomSignature
 }
 
-fileprivate let testKey = Data([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
+private let testKey = Data([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
 
 final class CustomTransportProtection: NIOSSHTransportProtection {
     static let cipherName = "xor-with-42"
     static let macNames = ["insecure-sha1"]
-    static var wasUsed = false
-    
+    private static let usage = NIOLockedValueBox(false)
+    static var wasUsed: Bool {
+        get { self.usage.withLockedValue { $0 } }
+        set { self.usage.withLockedValue { $0 = newValue } }
+    }
+
     static func keySizes(forMac mac: String?) throws -> ExpectedKeySizes {
         .init(ivSize: 19, encryptionKeySize: 17, macKeySize: 15)
     }
-    
+
     required init(initialKeys: NIOSSHSessionKeys, mac: String?) throws {}
-    
+
     static var cipherBlockSize: Int { 18 }
     var macBytes: Int { 20 }
+    var lengthEncrypted: Bool { false }
 
     func updateKeys(_ newKeys: NIOSSHSessionKeys) throws {}
 
@@ -56,7 +63,8 @@ final class CustomTransportProtection: NIOSSHTransportProtection {
             let lengthView: UInt32 = source.readInteger(),
             var ciphertext = source.readData(length: Int(lengthView)),
             let mac = source.readData(length: Insecure.SHA1.byteCount),
-              ciphertext.count > 0, ciphertext.count % Self.cipherBlockSize == 0 else {
+            ciphertext.count > 0, ciphertext.count % Self.cipherBlockSize == 0
+        else {
             // The only way this fails is if the payload doesn't match this encryption scheme.
             throw NIOSSHError.invalidEncryptedPacketLength
         }
@@ -64,33 +72,37 @@ final class CustomTransportProtection: NIOSSHTransportProtection {
         for i in 0..<ciphertext.count {
             ciphertext[i] ^= 42
         }
-        
+
         plaintext = ciphertext
-        
+
         struct InvalidSHA1TestSignature: Error {}
         guard Insecure.SHA1.hash(data: plaintext) == mac else {
             throw InvalidSHA1TestSignature()
         }
-        
+
         let paddingBytes = plaintext[0]
-        
+
         if paddingBytes < 4 || paddingBytes >= plaintext.count {
             throw NIOSSHError.invalidDecryptedPlaintextLength
         }
-        
+
         // All good! A quick soundness check to verify that the length of the plaintext is ok.
         guard plaintext.count % Self.cipherBlockSize == 0, plaintext.count == ciphertext.count else {
             throw NIOSSHError.invalidDecryptedPlaintextLength
         }
-        
+
         // Remove padding
         plaintext.removeFirst()
         plaintext.removeLast(Int(paddingBytes))
-        
+
         return ByteBuffer(data: plaintext)
     }
 
-    func encryptPacket(_ packet: NIOSSHEncryptablePayload, to outboundBuffer: inout ByteBuffer, sequenceNumber: UInt32) throws {
+    func encryptPacket(
+        _ packet: NIOSSHEncryptablePayload,
+        to outboundBuffer: inout ByteBuffer,
+        sequenceNumber: UInt32
+    ) throws {
         // Keep track of where the length is going to be written.
         let packetLengthIndex = outboundBuffer.writerIndex
         let packetLengthLength = MemoryLayout<UInt32>.size
@@ -124,7 +136,10 @@ final class CustomTransportProtection: NIOSSHTransportProtection {
         // We now want to write that many padding bytes to the end of the buffer. These are supposed to be
         // random bytes. We're going to get those from the system random number generator.
         encryptedBufferSize += outboundBuffer.writeSSHPaddingBytes(count: necessaryPaddingBytes)
-        precondition(encryptedBufferSize % Self.cipherBlockSize == 0, "Incorrectly counted buffer size; got \(encryptedBufferSize)")
+        precondition(
+            encryptedBufferSize % Self.cipherBlockSize == 0,
+            "Incorrectly counted buffer size; got \(encryptedBufferSize)"
+        )
 
         // We now know the length: it's going to be "encrypted buffer size". The length does not include the tag, so don't add it.
         // Let's write that in. We also need to write the number of padding bytes in.
@@ -136,7 +151,7 @@ final class CustomTransportProtection: NIOSSHTransportProtection {
         // our math was wrong and we cannot recover.
         let plaintext = outboundBuffer.getBytes(at: packetPaddingIndex, length: encryptedBufferSize)!
         let hash = Insecure.SHA1.hash(data: plaintext)
-                                      
+
         var ciphertext = plaintext
         for i in 0..<ciphertext.count {
             ciphertext[i] ^= 42
@@ -152,41 +167,41 @@ final class CustomTransportProtection: NIOSSHTransportProtection {
 
 struct CustomPrivateKey: NIOSSHPrivateKeyProtocol {
     static let keyPrefix = "custom-prefix"
-    
+
     var publicKey: NIOSSHPublicKeyProtocol {
         CustomPublicKey()
     }
-    
+
     func generatedSharedSecret(with theirKey: CustomPublicKey) throws -> [UInt8] {
-        return Array(testKey.reversed())
+        Array(testKey.reversed())
     }
-    
-    func signature<D>(for data: D) throws -> NIOSSHSignatureProtocol where D : DataProtocol {
+
+    func signature<D>(for data: D) throws -> NIOSSHSignatureProtocol where D: DataProtocol {
         var data = Data(data)
-        
+
         let testKeySize = testKey.count
         for i in 0..<data.count {
             data[i] ^= testKey[i % testKeySize]
         }
-        
+
         return CustomSignature(rawRepresentation: data)
     }
 }
 
 struct CustomSignature: NIOSSHSignatureProtocol {
     static let signaturePrefix = "custom-prefix"
-    
+
     let rawRepresentation: Data
-    
+
     func write(to buffer: inout ByteBuffer) -> Int {
         buffer.writeSSHString(rawRepresentation)
     }
-    
+
     static func read(from buffer: inout ByteBuffer) throws -> CustomSignature {
         guard var buffer = buffer.readSSHString() else {
             throw EndToEndTestError.invalidCustomSignature
         }
-        
+
         let data = buffer.readData(length: buffer.readableBytes)!
         return CustomSignature(rawRepresentation: data)
     }
@@ -195,32 +210,36 @@ struct CustomSignature: NIOSSHSignatureProtocol {
 struct CustomPublicKey: NIOSSHPublicKeyProtocol {
     static let publicKeyPrefix = "custom-prefix"
     static let keyExchangeAlgorithmNames: [Substring] = ["custom-handshake"]
-    static var wasUsed = false
-    
-    func isValidSignature<D>(_ signature: NIOSSHSignatureProtocol, for data: D) -> Bool where D : DataProtocol {
+    private static let usage = NIOLockedValueBox(false)
+    static var wasUsed: Bool {
+        get { self.usage.withLockedValue { $0 } }
+        set { self.usage.withLockedValue { $0 = newValue } }
+    }
+
+    func isValidSignature<D>(_ signature: NIOSSHSignatureProtocol, for data: D) -> Bool where D: DataProtocol {
         let testKeySize = testKey.count
         var data = Data(data)
         for i in 0..<data.count {
             data[i] ^= testKey[i % testKeySize]
         }
-        
+
         return data == signature.rawRepresentation
     }
-    
+
     @discardableResult
     func write(to buffer: inout ByteBuffer) -> Int {
-        return 0
+        0
     }
-    
+
     var rawRepresentation: Data {
         testKey
     }
-    
+
     static func read(from buffer: inout ByteBuffer) throws -> CustomPublicKey {
         guard buffer.readableBytes == 0 else {
             throw EndToEndTestError.invalidCustomPublicKey
         }
-        
+
         wasUsed = true
         return CustomPublicKey()
     }
@@ -229,14 +248,18 @@ struct CustomPublicKey: NIOSSHPublicKeyProtocol {
 struct CustomKeyExchange: NIOSSHKeyExchangeAlgorithmProtocol {
     static var keyExchangeInitMessageId: UInt8 { 0xff }
     static var keyExchangeReplyMessageId: UInt8 { 0xff }
-    static var wasUsed = false
-    
+    private static let usage = NIOLockedValueBox(false)
+    static var wasUsed: Bool {
+        get { self.usage.withLockedValue { $0 } }
+        set { self.usage.withLockedValue { $0 = newValue } }
+    }
+
     private var previousSessionIdentifier: ByteBuffer?
     private var ourKey: CustomPrivateKey
     private var theirKey: CustomPublicKey?
     private var ourRole: SSHConnectionRole
     private var sharedSecret: [UInt8]?
-    
+
     init(ourRole: SSHConnectionRole, previousSessionIdentifier: ByteBuffer?) {
         self.ourRole = ourRole
         self.ourKey = CustomPrivateKey()
@@ -259,7 +282,7 @@ struct CustomKeyExchange: NIOSSHKeyExchangeAlgorithmProtocol {
         var theirKeyBuffer = message
         let theirKey = try CustomPublicKey.read(from: &theirKeyBuffer)
         self.theirKey = theirKey
-        
+
         // Shared secet is "expanded"
         // That should make it usable by most transport encryption, at least the one used in our test
         var sharedSecret = try self.ourKey.generatedSharedSecret(with: theirKey)
@@ -267,22 +290,22 @@ struct CustomKeyExchange: NIOSSHKeyExchangeAlgorithmProtocol {
         sharedSecret += sharedSecret
         sharedSecret += sharedSecret
         sharedSecret += sharedSecret
-        
+
         self.sharedSecret = sharedSecret
-        
+
         var hasher = SHA512()
         hasher.update(data: initialExchangeBytes.readableBytesView)
         hasher.update(data: sharedSecret)
-        
+
         let exchangeHash = hasher.finalize()
-        
+
         let sessionID: ByteBuffer
         if let previousSessionIdentifier = self.previousSessionIdentifier {
             sessionID = previousSessionIdentifier
         } else {
             sessionID = ByteBuffer(bytes: SHA512.hash(data: Data(exchangeHash)))
         }
-        
+
         let kexResult = KeyExchangeResult(
             sessionID: sessionID,
             keys: NIOSSHSessionKeys(
@@ -294,15 +317,18 @@ struct CustomKeyExchange: NIOSSHKeyExchangeAlgorithmProtocol {
                 outboundMACKey: SymmetricKey(data: Data(sharedSecret[0..<expectedKeySizes.macKeySize]))
             )
         )
-        
+
         var publicKeyBytes = allocator.buffer(capacity: 256)
         _ = self.ourKey.publicKey.write(to: &publicKeyBytes)
-        
+
         let exchangeHashSignature = try serverHostKey.sign(digest: exchangeHash)
-        
-        let serverReply = NIOSSHKeyExchangeServerReply(hostKey: serverHostKey.publicKey,
-                                                       publicKey: publicKeyBytes, signature: exchangeHashSignature)
-       
+
+        let serverReply = NIOSSHKeyExchangeServerReply(
+            hostKey: serverHostKey.publicKey,
+            publicKey: publicKeyBytes,
+            signature: exchangeHashSignature
+        )
+
         Self.wasUsed = true
         return (kexResult, serverReply)
     }
@@ -316,7 +342,7 @@ struct CustomKeyExchange: NIOSSHKeyExchangeAlgorithmProtocol {
         var theirKeyBuffer = serverKeyExchangeMessage.publicKey
         let theirKey = try CustomPublicKey.read(from: &theirKeyBuffer)
         self.theirKey = theirKey
-        
+
         // Shared secet is "expanded"
         // That should make it usable by most transport encryption, at least the one used in our test
         var sharedSecret = try self.ourKey.generatedSharedSecret(with: theirKey)
@@ -325,23 +351,24 @@ struct CustomKeyExchange: NIOSSHKeyExchangeAlgorithmProtocol {
         sharedSecret += sharedSecret
         sharedSecret += sharedSecret
         self.sharedSecret = sharedSecret
-        
+
         var hasher = SHA512()
         hasher.update(data: initialExchangeBytes.readableBytesView)
         hasher.update(data: sharedSecret)
         let exchangeHash = hasher.finalize()
-        
+
         let sessionID: ByteBuffer
         if let previousSessionIdentifier = self.previousSessionIdentifier {
             sessionID = previousSessionIdentifier
         } else {
             sessionID = ByteBuffer(bytes: SHA512.hash(data: Data(exchangeHash)))
         }
-        
-        guard serverKeyExchangeMessage.hostKey.isValidSignature(serverKeyExchangeMessage.signature, for: exchangeHash) else {
+
+        guard serverKeyExchangeMessage.hostKey.isValidSignature(serverKeyExchangeMessage.signature, for: exchangeHash)
+        else {
             throw NIOSSHError.invalidExchangeHashSignature
         }
-        
+
         Self.wasUsed = true
         return KeyExchangeResult(
             sessionID: sessionID,
@@ -367,11 +394,11 @@ class BackToBackEmbeddedChannel {
     private(set) var activeServerChannels: [Channel]
 
     var clientSSHHandler: NIOSSHHandler? {
-        try? self.client.pipeline.handler(type: NIOSSHHandler.self).wait()
+        try? self.client.pipeline.syncOperations.handler(type: NIOSSHHandler.self)
     }
 
     var serverSSHHandler: NIOSSHHandler? {
-        try? self.server.pipeline.handler(type: NIOSSHHandler.self).wait()
+        try? self.server.pipeline.syncOperations.handler(type: NIOSSHHandler.self)
     }
 
     init() {
@@ -417,37 +444,56 @@ class BackToBackEmbeddedChannel {
         try self.server.connect(to: .init(unixDomainSocketPath: "/fake")).wait()
     }
 
-    func configureWithHarness(_ harness: TestHarness, maximumPacketSize: Int? = nil) throws {
-        var clientConfiguration = SSHClientConfiguration(userAuthDelegate: harness.clientAuthDelegate, serverAuthDelegate: harness.clientServerAuthDelegate, globalRequestDelegate: harness.clientGlobalRequestDelegate)
-        var serverConfiguration = SSHServerConfiguration(hostKeys: harness.serverHostKeys, userAuthDelegate: harness.serverAuthDelegate, globalRequestDelegate: harness.serverGlobalRequestDelegate, banner: harness.serverAuthBanner)
-        
-        if let maximumPacketSize = maximumPacketSize {
+    func configureWithHarness(_ harness: TestHarness) throws {
+        var clientConfiguration = SSHClientConfiguration(
+            userAuthDelegate: harness.clientAuthDelegate,
+            serverAuthDelegate: harness.clientServerAuthDelegate,
+            globalRequestDelegate: harness.clientGlobalRequestDelegate,
+            transportProtectionSchemes: harness.clientTransportProtectionSchemes
+        )
+        if let maximumPacketSize = harness.clientMaximumPacketSize {
             clientConfiguration.maximumPacketSize = maximumPacketSize
+        }
+
+        var serverConfiguration = SSHServerConfiguration(
+            hostKeys: harness.serverHostKeys,
+            userAuthDelegate: harness.serverAuthDelegate,
+            globalRequestDelegate: harness.serverGlobalRequestDelegate,
+            banner: harness.serverAuthBanner,
+            transportProtectionSchemes: harness.serverTransportProtectionSchemes
+        )
+        if let maximumPacketSize = harness.serverMaximumPacketSize {
             serverConfiguration.maximumPacketSize = maximumPacketSize
         }
-        
-        if let transportProtectionAlgoritms = harness.transportProtectionAlgoritms {
-            clientConfiguration.transportProtectionSchemes = transportProtectionAlgoritms
-            serverConfiguration.transportProtectionSchemes = transportProtectionAlgoritms
+
+        if let transportProtectionAlgorithms = harness.transportProtectionAlgoritms {
+            clientConfiguration.transportProtectionSchemes = transportProtectionAlgorithms
+            serverConfiguration.transportProtectionSchemes = transportProtectionAlgorithms
         }
-        
         if let keyExchangeAlgorithms = harness.keyExchangeAlgorithms {
             clientConfiguration.keyExchangeAlgorithms = keyExchangeAlgorithms
             serverConfiguration.keyExchangeAlgorithms = keyExchangeAlgorithms
         }
-        
-        let clientHandler = NIOSSHHandler(role: .client(clientConfiguration),
-                                          allocator: self.client.allocator,
-                                          inboundChildChannelInitializer: nil)
-        let serverHandler = NIOSSHHandler(role: .server(serverConfiguration),
-                                          allocator: self.server.allocator) { channel, _ in
+
+        let clientHandler = NIOSSHHandler(
+            role: .client(clientConfiguration),
+            allocator: self.client.allocator,
+            inboundChildChannelInitializer: nil
+        )
+        let serverHandler = NIOSSHHandler(
+            role: .server(serverConfiguration),
+            allocator: self.server.allocator
+        ) { channel, _ in
             self.activeServerChannels.append(channel)
-            channel.closeFuture.whenComplete { _ in self.activeServerChannels.removeAll(where: { $0 === channel }) }
+            let boxedSelf = NIOLoopBound(self, eventLoop: channel.eventLoop)
+            channel.closeFuture.whenComplete { _ in
+                boxedSelf.value.activeServerChannels.removeAll(where: { $0 === channel })
+            }
             return channel.eventLoop.makeSucceededFuture(())
         }
 
-        try self.client.pipeline.addHandler(clientHandler).wait()
-        try self.server.pipeline.addHandler(serverHandler).wait()
+        try self.client.pipeline.syncOperations.addHandler(clientHandler)
+        try self.server.pipeline.syncOperations.addHandler(serverHandler)
     }
 
     func finish() throws {
@@ -485,7 +531,7 @@ struct TestHarness {
     var serverGlobalRequestDelegate: GlobalRequestDelegate?
 
     var serverHostKeys: [NIOSSHPrivateKey] = [.init(ed25519Key: .init())]
-    
+
     var keyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type]?
 
     var transportProtectionAlgoritms: [NIOSSHTransportProtection.Type]?
@@ -493,6 +539,16 @@ struct TestHarness {
     var maximumPacketSize: Int?
 
     var serverAuthBanner: SSHServerConfiguration.UserAuthBanner?
+
+    var clientTransportProtectionSchemes: [NIOSSHTransportProtection.Type] =
+        Constants.bundledTransportProtectionSchemes
+
+    var serverTransportProtectionSchemes: [NIOSSHTransportProtection.Type] =
+        Constants.bundledTransportProtectionSchemes
+
+    var clientMaximumPacketSize: Int?
+
+    var serverMaximumPacketSize: Int?
 }
 
 final class UserEventExpecter: ChannelInboundHandler {
@@ -513,14 +569,19 @@ final class PrivateKeyClientAuth: NIOSSHClientUserAuthenticationDelegate {
         self.key = key
     }
 
-    func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
         guard availableMethods.contains(.publicKey), let key = self.key else {
             nextChallengePromise.succeed(nil)
             return
         }
 
         self.key = nil
-        nextChallengePromise.succeed(.init(username: "foo", serviceName: "ssh-connection", offer: .privateKey(.init(privateKey: key))))
+        nextChallengePromise.succeed(
+            .init(username: "foo", serviceName: "ssh-connection", offer: .privateKey(.init(privateKey: key)))
+        )
     }
 }
 
@@ -533,7 +594,10 @@ final class ExpectPublicKeyAuth: NIOSSHServerUserAuthenticationDelegate {
 
     let supportedAuthenticationMethods: NIOSSHAvailableUserAuthenticationMethods = .publicKey
 
-    func requestReceived(request: NIOSSHUserAuthenticationRequest, responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>) {
+    func requestReceived(
+        request: NIOSSHUserAuthenticationRequest,
+        responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>
+    ) {
         guard case .publicKey(let actualKey) = request.request else {
             responsePromise.succeed(.failure)
             return
@@ -574,44 +638,86 @@ class EndToEndTests: XCTestCase {
         }
 
         let userEventRecorder = UserEventExpecter()
-        XCTAssertNoThrow(try serverChannel.pipeline.addHandler(userEventRecorder).wait())
+        XCTAssertNoThrow(try serverChannel.pipeline.syncOperations.addHandler(userEventRecorder))
 
         func helper<Event: Equatable>(_ event: Event) {
-            var clientSent = false
-            clientChannel.triggerUserOutboundEvent(event).whenSuccess { clientSent = true }
+            let clientSent = NIOLoopBoundBox(false, eventLoop: clientChannel.eventLoop)
+
+            let promise = clientChannel.eventLoop.makePromise(of: Void.self)
+            clientChannel.pipeline.syncOperations.triggerUserOutboundEvent(event, promise: promise)
+            promise.futureResult.whenSuccess { clientSent.value = true }
             XCTAssertNoThrow(try self.channel.interactInMemory())
 
-            XCTAssertTrue(clientSent)
+            XCTAssertTrue(clientSent.value)
             XCTAssertEqual(userEventRecorder.userEvents.last as? Event?, event)
         }
 
         helper(SSHChannelRequestEvent.ExecRequest(command: "uname -a", wantReply: true))
         helper(SSHChannelRequestEvent.EnvironmentRequest(wantReply: true, name: "foo", value: "bar"))
         helper(SSHChannelRequestEvent.ExitStatus(exitStatus: 5))
-        helper(SSHChannelRequestEvent.PseudoTerminalRequest(wantReply: true,
-                                                            term: "vt100",
-                                                            terminalCharacterWidth: 80,
-                                                            terminalRowHeight: 24,
-                                                            terminalPixelWidth: 0,
-                                                            terminalPixelHeight: 0,
-                                                            terminalModes: .init([.ECHO: 5])))
+        helper(
+            SSHChannelRequestEvent.PseudoTerminalRequest(
+                wantReply: true,
+                term: "vt100",
+                terminalCharacterWidth: 80,
+                terminalRowHeight: 24,
+                terminalPixelWidth: 0,
+                terminalPixelHeight: 0,
+                terminalModes: .init([.ECHO: 5])
+            )
+        )
         helper(SSHChannelRequestEvent.ShellRequest(wantReply: true))
-        helper(SSHChannelRequestEvent.ExitSignal(signalName: "ILL", errorMessage: "illegal instruction", language: "en", dumpedCore: true))
+        helper(
+            SSHChannelRequestEvent.ExitSignal(
+                signalName: "ILL",
+                errorMessage: "illegal instruction",
+                language: "en",
+                dumpedCore: true
+            )
+        )
         helper(SSHChannelRequestEvent.SubsystemRequest(subsystem: "file transfer", wantReply: false))
-        helper(SSHChannelRequestEvent.WindowChangeRequest(terminalCharacterWidth: 0, terminalRowHeight: 0, terminalPixelWidth: 720, terminalPixelHeight: 480))
+        helper(
+            SSHChannelRequestEvent.WindowChangeRequest(
+                terminalCharacterWidth: 0,
+                terminalRowHeight: 0,
+                terminalPixelWidth: 720,
+                terminalPixelHeight: 480
+            )
+        )
         helper(SSHChannelRequestEvent.LocalFlowControlRequest(clientCanDo: true))
         helper(SSHChannelRequestEvent.SignalRequest(signal: "USR1"))
         helper(ChannelSuccessEvent())
         helper(ChannelFailureEvent())
     }
 
-    /// This test validates that all the channel requests roiund-trip appropriately.
     func testChannelRejectsHugePacketsRequests() throws {
-        XCTAssertNoThrow(try self.channel.configureWithHarness(TestHarness(), maximumPacketSize: 32768))
+        var harness = TestHarness()
+        harness.clientMaximumPacketSize = 32768
+        harness.serverMaximumPacketSize = 32768
+        try self.channel.configureWithHarness(harness)
+        try self.channel.activate()
+        try self.channel.interactInMemory()
+
+        let clientChannel = try self.channel.createNewChannel()
+        try self.channel.interactInMemory()
+        XCTAssertNotNil(self.channel.activeServerChannels.first)
+
+        // Account for the framing headroom now allowed by the upstream parser.
+        let hugeCommand = String(repeating: "a", count: 65536)
+        try clientChannel.triggerUserOutboundEvent(
+            SSHChannelRequestEvent.ExecRequest(command: hugeCommand, wantReply: true)
+        ).wait()
+        XCTAssertThrowsError(try self.channel.interactInMemory())
+    }
+
+    func testLargestMaximumPacketSizeConfiguration() throws {
+        var harness = TestHarness()
+        harness.clientMaximumPacketSize = 2_147_482_555
+        harness.serverMaximumPacketSize = 2_147_482_555
+        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
-        // Create a channel.
         let clientChannel = try self.channel.createNewChannel()
         XCTAssertNoThrow(try self.channel.interactInMemory())
         guard let serverChannel = self.channel.activeServerChannels.first else {
@@ -619,12 +725,161 @@ class EndToEndTests: XCTestCase {
             return
         }
 
-        let userEventRecorder = UserEventExpecter()
-        XCTAssertNoThrow(try serverChannel.pipeline.addHandler(userEventRecorder).wait())
+        XCTAssertEqual(
+            try clientChannel.getOption(SSHChildChannelOptions.peerMaximumMessageLength).wait(),
+            2_147_482_555
+        )
+        XCTAssertEqual(
+            try serverChannel.getOption(SSHChildChannelOptions.peerMaximumMessageLength).wait(),
+            2_147_482_555
+        )
 
-        let hugeCommand = String(repeating: "a", count: 33000)
-        try clientChannel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: hugeCommand, wantReply: true)).wait()
-        XCTAssertThrowsError(try self.channel.interactInMemory())
+        let clientReads = ReadRecordingHandler()
+        let serverReads = ReadRecordingHandler()
+        XCTAssertNoThrow(try clientChannel.pipeline.syncOperations.addHandler(clientReads))
+        XCTAssertNoThrow(try serverChannel.pipeline.syncOperations.addHandler(serverReads))
+
+        let clientPayload = ByteBuffer(repeating: 0x2A, count: 64 * 1024)
+        let serverPayload = ByteBuffer(repeating: 0x17, count: 64 * 1024)
+        clientChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(clientPayload)), promise: nil)
+        serverChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(serverPayload)), promise: nil)
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        XCTAssertEqual(serverReads.reads, [SSHChannelData(type: .channel, data: .byteBuffer(clientPayload))])
+        XCTAssertEqual(clientReads.reads, [SSHChannelData(type: .channel, data: .byteBuffer(serverPayload))])
+    }
+
+    // Regression test for GHSA-hvjh-mq85-8j4w. AES-GCM sends the packet length in the clear and it is read before
+    // the tag is checked, so a peer can claim any length. At the largest configurable maximum packet size, lengths
+    // near UInt32.max must be rejected rather than overflow when the MAC length is added.
+    func testForgedPacketLengthsAtLargestMaximumPacketSize() throws {
+        // Raising the ceiling would make the overflow reachable again.
+        XCTAssertEqual(Constants.maximumChannelPacketSize, 2_147_482_555)
+
+        // 2_147_483_579 is the maximum packet size plus 1024 bytes of framing headroom. Adding the largest supported
+        // MAC (64 bytes) and the 4-byte length field gives exactly Int32.max, so this holds on 32-bit platforms too.
+        let cases: [(length: UInt32, accepted: Bool)] = [(2_147_483_579, true), (2_147_483_580, false), (.max, false)]
+        for (length, accepted) in cases {
+            let channel = BackToBackEmbeddedChannel()
+            var harness = TestHarness()
+            harness.serverMaximumPacketSize = Int(Constants.maximumChannelPacketSize)
+            XCTAssertNoThrow(try channel.configureWithHarness(harness))
+            XCTAssertNoThrow(try channel.activate())
+            XCTAssertNoThrow(try channel.interactInMemory())
+
+            var firstBlock = ByteBuffer()
+            firstBlock.writeInteger(length)
+            firstBlock.writeRepeatingByte(0, count: 12)
+            if accepted {
+                XCTAssertNoThrow(try channel.server.writeInbound(firstBlock), "length \(length)")
+            } else {
+                XCTAssertThrowsError(try channel.server.writeInbound(firstBlock), "length \(length)") { error in
+                    XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation, "length \(length)")
+                }
+            }
+            XCTAssertNoThrow(try channel.finish(), "length \(length)")
+        }
+    }
+
+    // The schemes used here share TestTransportProtection's wire name, so one side can use them while the other
+    // uses a well-behaved scheme.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    private func assertKeyExchangeFails(
+        clientSchemes: [NIOSSHTransportProtection.Type],
+        serverSchemes: [NIOSSHTransportProtection.Type],
+        onServer failsOnServer: Bool,
+        reportingMACLength macLength: Int,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let channel = BackToBackEmbeddedChannel()
+        var harness = TestHarness()
+        harness.clientTransportProtectionSchemes = clientSchemes
+        harness.serverTransportProtectionSchemes = serverSchemes
+        let clientErrors = ErrorLoggingHandler()
+        let serverErrors = ErrorLoggingHandler()
+        try channel.configureWithHarness(harness)
+        try channel.client.pipeline.syncOperations.addHandler(clientErrors)
+        try channel.server.pipeline.syncOperations.addHandler(serverErrors)
+        try channel.activate()
+
+        XCTAssertThrowsError(try channel.interactInMemory(), file: file, line: line)
+
+        let (failingSide, otherSide) = failsOnServer ? (serverErrors, clientErrors) : (clientErrors, serverErrors)
+        XCTAssertEqual(otherSide.errors.count, 0, file: file, line: line)
+        XCTAssertEqual(failingSide.errors.count, 1, file: file, line: line)
+        XCTAssertEqual(
+            (failingSide.errors.first as? NIOSSHError)?.type,
+            .keyExchangeNegotiationFailure,
+            file: file,
+            line: line
+        )
+        let description = failingSide.errors.first.map { String(describing: $0) } ?? ""
+        let expectedDiagnostic =
+            "transport protection \(TestTransportProtection.cipherName) reports a MAC length of \(macLength) "
+            + "bytes, outside the supported range 0...64"
+        XCTAssertTrue(description.contains(expectedDiagnostic), description, file: file, line: line)
+
+        // The failing side stopped mid-handshake, so the other side may have bytes it never got to deliver.
+        // Discard them; finish() then checks that nothing else is left and shuts the event loop down.
+        while try channel.client.readOutbound(as: IOData.self) != nil {}
+        while try channel.server.readOutbound(as: IOData.self) != nil {}
+        XCTAssertNoThrow(try channel.finish(), file: file, line: line)
+    }
+
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWithOversizedMACFailsConnection() throws {
+        try self.assertKeyExchangeFails(
+            clientSchemes: [OversizedMACTestTransportProtection.self],
+            serverSchemes: [TestTransportProtection.self],
+            onServer: false,
+            reportingMACLength: 65
+        )
+        try self.assertKeyExchangeFails(
+            clientSchemes: [TestTransportProtection.self],
+            serverSchemes: [OversizedMACTestTransportProtection.self],
+            onServer: true,
+            reportingMACLength: 65
+        )
+    }
+
+    // The key exchange validates the MAC length when it creates the scheme, and the packet parser checks it again
+    // when NEWKEYS arrives, so a scheme whose `macBytes` changes in between fails the connection there.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWhoseMACLengthChangesBeforeNewKeysFailsConnection() throws {
+        try self.assertKeyExchangeFails(
+            clientSchemes: [TestTransportProtection.self],
+            serverSchemes: [MACLengthChangesBeforeNewKeysTestTransportProtection.self],
+            onServer: true,
+            reportingMACLength: -1
+        )
+    }
+
+    // Once encryption is installed the packet parser uses the MAC length it validated, so later changes to
+    // `macBytes` have no effect.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWhoseMACLengthChangesAfterNewKeysKeepsWorking() throws {
+        var harness = TestHarness()
+        harness.clientTransportProtectionSchemes = [TestTransportProtection.self]
+        harness.serverTransportProtectionSchemes = [MACLengthChangesAfterNewKeysTestTransportProtection.self]
+        XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
+        XCTAssertNoThrow(try self.channel.activate())
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        let clientChannel = try self.channel.createNewChannel()
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+        guard let serverChannel = self.channel.activeServerChannels.first else {
+            XCTFail("Server channel not created")
+            return
+        }
+
+        let serverReads = ReadRecordingHandler()
+        XCTAssertNoThrow(try serverChannel.pipeline.syncOperations.addHandler(serverReads))
+        let payload = ByteBuffer(repeating: 0x2A, count: 1024)
+        clientChannel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(payload)), promise: nil)
+        XCTAssertNoThrow(try self.channel.interactInMemory())
+
+        XCTAssertEqual(serverReads.reads, [SSHChannelData(type: .channel, data: .byteBuffer(payload))])
     }
 
     func testGlobalRequestWithDefaultDelegate() throws {
@@ -647,41 +902,41 @@ class EndToEndTests: XCTestCase {
             XCTAssertEqual((error as? NIOSSHError)?.type, .globalRequestRefused)
         }
     }
-    
+
     func testServerRecordsAuthenticatedUsername() throws {
         class ClientHandshakeHandler: ChannelInboundHandler {
             typealias InboundIn = Any
-            
+
             let promise: EventLoopPromise<Void>
-            
+
             init(promise: EventLoopPromise<Void>) {
                 self.promise = promise
             }
-            
+
             func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
                 if event is UserAuthSuccessEvent {
                     self.promise.succeed(())
                 }
             }
         }
-        
+
         let promise = self.channel.client.eventLoop.makePromise(of: Void.self)
         let handshaker = ClientHandshakeHandler(promise: promise)
-        
+
         let clientAuthDelegate = InfinitePasswordDelegate()
         let username = UUID().uuidString
         clientAuthDelegate.username = username
         var harness = TestHarness()
         harness.clientAuthDelegate = clientAuthDelegate
-        
+
         // Set up the connection, validate all is well.
         XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.client.pipeline.addHandler(handshaker).wait())
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(handshaker))
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertNoThrow(try self.channel.interactInMemory())
-        
+
         XCTAssertNoThrow(try promise.futureResult.wait())
-        
+
         XCTAssertEqual(self.channel.serverSSHHandler?.username, username)
     }
 
@@ -691,7 +946,11 @@ class EndToEndTests: XCTestCase {
 
             var port: Int? = 0
 
-            func tcpForwardingRequest(_ request: GlobalRequest.TCPForwardingRequest, handler: NIOSSHHandler, promise: EventLoopPromise<GlobalRequest.TCPForwardingResponse>) {
+            func tcpForwardingRequest(
+                _ request: GlobalRequest.TCPForwardingRequest,
+                handler: NIOSSHHandler,
+                promise: EventLoopPromise<GlobalRequest.TCPForwardingResponse>
+            ) {
                 self.requests.append(request)
                 let port = self.port
                 self.port = nil
@@ -721,7 +980,10 @@ class EndToEndTests: XCTestCase {
         XCTAssertEqual(firstResponse, GlobalRequest.TCPForwardingResponse(boundPort: 0))
         XCTAssertEqual(secondResponse, GlobalRequest.TCPForwardingResponse(boundPort: nil))
 
-        XCTAssertEqual(customDelegate.requests, [.listen(host: "localhost", port: 8765), .cancel(host: "localhost", port: 8765)])
+        XCTAssertEqual(
+            customDelegate.requests,
+            [.listen(host: "localhost", port: 8765), .cancel(host: "localhost", port: 8765)]
+        )
     }
 
     func testUnknownGlobalRequestCanTriggerResponse() throws {
@@ -741,7 +1003,8 @@ class EndToEndTests: XCTestCase {
 
         let firstReply = self.channel.client.eventLoop.makePromise(of: ByteBuffer?.self)
         clientSSHHandler.sendGlobalRequestMessage(
-            .init(wantReply: true, type: .unknown("test", randomPayload)), promise: firstReply
+            .init(wantReply: true, type: .unknown("test", randomPayload)),
+            promise: firstReply
         )
 
         XCTAssertNoThrow(try self.channel.interactInMemory())
@@ -749,7 +1012,8 @@ class EndToEndTests: XCTestCase {
 
         let secondReply = self.channel.client.eventLoop.makePromise(of: ByteBuffer?.self)
         clientSSHHandler.sendGlobalRequestMessage(
-            .init(wantReply: false, type: .unknown("test", randomPayload)), promise: secondReply
+            .init(wantReply: false, type: .unknown("test", randomPayload)),
+            promise: secondReply
         )
 
         XCTAssertNoThrow(try self.channel.interactInMemory())
@@ -757,21 +1021,24 @@ class EndToEndTests: XCTestCase {
     }
 
     func testGlobalRequestTooEarlyIsDelayed() throws {
-        var completed = false
+        let completed = NIOLoopBoundBox(false, eventLoop: self.channel.client.eventLoop)
         let promise = self.channel.client.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
-        promise.futureResult.whenComplete { _ in completed = true }
+        promise.futureResult.whenComplete { _ in completed.value = true }
 
         XCTAssertNoThrow(try self.channel.configureWithHarness(TestHarness()))
 
         // Issue a forwarding request early. This should be queued.
-        self.channel.clientSSHHandler?.sendTCPForwardingRequest(.listen(host: "localhost", port: 2222), promise: promise)
-        XCTAssertFalse(completed)
+        self.channel.clientSSHHandler?.sendTCPForwardingRequest(
+            .listen(host: "localhost", port: 2222),
+            promise: promise
+        )
+        XCTAssertFalse(completed.value)
 
         // Activate. This will complete the forwarding request.
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
-        XCTAssertTrue(completed)
+        XCTAssertTrue(completed.value)
     }
 
     func testGlobalRequestsAreCancelledIfRemoved() throws {
@@ -780,32 +1047,38 @@ class EndToEndTests: XCTestCase {
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
         // Enqueue a global request.
-        var err: Error?
+        let err = NIOLoopBoundBox<Error?>(nil, eventLoop: self.channel.client.eventLoop)
         let promise = self.channel.client.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
-        promise.futureResult.whenFailure { error in err = error }
-        self.channel.clientSSHHandler?.sendTCPForwardingRequest(.listen(host: "localhost", port: 1234), promise: promise)
-        XCTAssertNil(err)
+        promise.futureResult.whenFailure { error in err.value = error }
+        self.channel.clientSSHHandler?.sendTCPForwardingRequest(
+            .listen(host: "localhost", port: 1234),
+            promise: promise
+        )
+        XCTAssertNil(err.value)
 
         self.channel.client.close(promise: nil)
         XCTAssertNoThrow(try self.channel.interactInMemory())
-        XCTAssertEqual(err as? ChannelError, .eof)
+        XCTAssertEqual(err.value as? ChannelError, .eof)
     }
 
     func testNeverStartedGlobalRequestsAreCancelledIfRemoved() throws {
-        var err: Error?
+        let err = NIOLoopBoundBox<Error?>(nil, eventLoop: self.channel.client.eventLoop)
         let promise = self.channel.client.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
-        promise.futureResult.whenFailure { error in err = error }
+        promise.futureResult.whenFailure { error in err.value = error }
 
         XCTAssertNoThrow(try self.channel.configureWithHarness(TestHarness()))
 
         // Enqueue a forwarding request
-        self.channel.clientSSHHandler?.sendTCPForwardingRequest(.listen(host: "localhost", port: 1234), promise: promise)
-        XCTAssertNil(err)
+        self.channel.clientSSHHandler?.sendTCPForwardingRequest(
+            .listen(host: "localhost", port: 1234),
+            promise: promise
+        )
+        XCTAssertNil(err.value)
 
         // Now close the channel.
         self.channel.client.close(promise: nil)
         XCTAssertNoThrow(try self.channel.interactInMemory())
-        XCTAssertEqual(err as? ChannelError, .eof)
+        XCTAssertEqual(err.value as? ChannelError, .eof)
     }
 
     func testGlobalRequestAfterCloseFails() throws {
@@ -821,11 +1094,11 @@ class EndToEndTests: XCTestCase {
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
         // Enqueue a global request.
-        var err: Error?
+        let err = NIOLoopBoundBox<Error?>(nil, eventLoop: self.channel.client.eventLoop)
         let promise = self.channel.client.eventLoop.makePromise(of: GlobalRequest.TCPForwardingResponse?.self)
-        promise.futureResult.whenFailure { error in err = error }
+        promise.futureResult.whenFailure { error in err.value = error }
         handler?.sendTCPForwardingRequest(.listen(host: "localhost", port: 1234), promise: promise)
-        XCTAssertEqual(err as? ChannelError, .ioOnClosedChannel)
+        XCTAssertEqual(err.value as? ChannelError, .ioOnClosedChannel)
     }
 
     func testSecureEnclaveKeys() throws {
@@ -856,12 +1129,12 @@ class EndToEndTests: XCTestCase {
         XCTAssertEqual(self.channel.activeServerChannels.count, 1)
         #endif
     }
-    
+
     func testCustomPublicKeyAlgorithms() throws {
         NIOSSHAlgorithms.unregisterAlgorithms()
         CustomPublicKey.wasUsed = false
         NIOSSHAlgorithms.register(publicKey: CustomPublicKey.self, signature: CustomSignature.self)
-        
+
         // If we can't create this key, we skip the test.
         let hostKey = NIOSSHPrivateKey(ed25519Key: .init())
         let clientAuthKey = NIOSSHPrivateKey(custom: CustomPrivateKey())
@@ -882,12 +1155,12 @@ class EndToEndTests: XCTestCase {
         XCTAssertEqual(self.channel.activeServerChannels.count, 1)
         XCTAssertTrue(CustomPublicKey.wasUsed)
     }
-    
+
     func testCustomHostKeyAlgorithms() throws {
         NIOSSHAlgorithms.unregisterAlgorithms()
         CustomPublicKey.wasUsed = false
         NIOSSHAlgorithms.register(publicKey: CustomPublicKey.self, signature: CustomSignature.self)
-        
+
         // If we can't create this key, we skip the test.
         let hostKey = NIOSSHPrivateKey(custom: CustomPrivateKey())
         let clientAuthKey = NIOSSHPrivateKey(ed25519Key: .init())
@@ -908,12 +1181,12 @@ class EndToEndTests: XCTestCase {
         XCTAssertEqual(self.channel.activeServerChannels.count, 1)
         XCTAssertTrue(CustomPublicKey.wasUsed)
     }
-    
+
     func testCustomTransportProtectionAlgorithms() throws {
         NIOSSHAlgorithms.unregisterAlgorithms()
         CustomKeyExchange.wasUsed = false
         NIOSSHAlgorithms.register(transportProtectionScheme: CustomTransportProtection.self)
-        
+
         // If we can't create this key, we skip the test.
         let hostKey = NIOSSHPrivateKey(ed25519Key: .init())
         let clientAuthKey = NIOSSHPrivateKey(ed25519Key: .init())
@@ -935,13 +1208,13 @@ class EndToEndTests: XCTestCase {
         XCTAssertEqual(self.channel.activeServerChannels.count, 1)
         XCTAssertTrue(CustomTransportProtection.wasUsed)
     }
-    
+
     func testCustomKeyExchangeAlgorithms() throws {
         NIOSSHAlgorithms.unregisterAlgorithms()
         CustomKeyExchange.wasUsed = false
         NIOSSHAlgorithms.register(keyExchangeAlgorithm: CustomKeyExchange.self)
         NIOSSHAlgorithms.register(publicKey: CustomPublicKey.self, signature: CustomSignature.self)
-        
+
         // If we can't create this key, we skip the test.
         let hostKey = NIOSSHPrivateKey(custom: CustomPrivateKey())
         let clientAuthKey = NIOSSHPrivateKey(ed25519Key: .init())
@@ -1002,8 +1275,12 @@ class EndToEndTests: XCTestCase {
 
             func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
                 // Short delay here, but we'll be forced to wait.
+                let eventLoopSelf = NIOLoopBoundBox(
+                    self,
+                    eventLoop: validationCompletePromise.futureResult.eventLoop
+                )
                 validationCompletePromise.futureResult.eventLoop.scheduleTask(in: .milliseconds(100)) {
-                    self.validationCount += 1
+                    eventLoopSelf.value.validationCount += 1
                     validationCompletePromise.succeed(())
                 }
             }
@@ -1048,7 +1325,7 @@ class EndToEndTests: XCTestCase {
 
         // Set up the connection, validate all is well.
         XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.client.pipeline.addHandler(errorCatcher).wait())
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(errorCatcher))
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertThrowsError(try self.channel.interactInMemory()) { error in
             XCTAssertEqual(error as? TestError, .bang)
@@ -1073,18 +1350,18 @@ class EndToEndTests: XCTestCase {
         harness.clientServerAuthDelegate = RejectDelegate()
 
         XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.client.pipeline.addHandler(ErrorClosingHandler()).wait())
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(ErrorClosingHandler()))
 
         // Get an early ref to the handler and try to create a child channel.
         let handler = self.channel.clientSSHHandler
 
-        var err: Error?
+        let err = NIOLoopBoundBox<Error?>(nil, eventLoop: self.channel.client.eventLoop)
         let promise = self.channel.client.eventLoop.makePromise(of: Channel.self)
-        promise.futureResult.whenFailure { error in err = error }
+        promise.futureResult.whenFailure { error in err.value = error }
         handler!.createChannel(promise, channelType: .session) { channel, _ in
             channel.eventLoop.makeSucceededFuture(())
         }
-        XCTAssertNil(err)
+        XCTAssertNil(err.value)
 
         // Activation errors.
         XCTAssertNoThrow(try self.channel.activate())
@@ -1092,7 +1369,7 @@ class EndToEndTests: XCTestCase {
             XCTAssertEqual(error as? TestError, .bang)
         }
         self.channel.run()
-        XCTAssertEqual(err as? ChannelError?, .eof)
+        XCTAssertEqual(err.value as? ChannelError?, .eof)
     }
 
     func testCreateChannelAfterDisconnectFailsWithEventLoopTick() throws {
@@ -1105,16 +1382,16 @@ class EndToEndTests: XCTestCase {
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
         // Attempting to create a child channel should immediately fail.
-        var err: Error?
+        let err = NIOLoopBoundBox<Error?>(nil, eventLoop: self.channel.client.eventLoop)
         let promise = self.channel.client.eventLoop.makePromise(of: Channel.self)
-        promise.futureResult.whenFailure { error in err = error }
+        promise.futureResult.whenFailure { error in err.value = error }
         self.channel.clientSSHHandler!.createChannel(promise, channelType: .session) { channel, _ in
             channel.eventLoop.makeSucceededFuture(())
         }
         self.channel.run()
 
-        XCTAssertNotNil(err)
-        XCTAssertEqual((err as? NIOSSHError)?.type, .creatingChannelAfterClosure)
+        XCTAssertNotNil(err.value)
+        XCTAssertEqual((err.value as? NIOSSHError)?.type, .creatingChannelAfterClosure)
     }
 
     func testCreateChannelAfterDisconnectFailsWithoutEventLoopTick() throws {
@@ -1127,16 +1404,16 @@ class EndToEndTests: XCTestCase {
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
         // Attempting to create a child channel should immediately fail.
-        var err: Error?
+        let err = NIOLoopBoundBox<Error?>(nil, eventLoop: self.channel.client.eventLoop)
         let promise = self.channel.client.eventLoop.makePromise(of: Channel.self)
-        promise.futureResult.whenFailure { error in err = error }
+        promise.futureResult.whenFailure { error in err.value = error }
         self.channel.clientSSHHandler!.createChannel(promise, channelType: .session) { channel, _ in
             channel.eventLoop.makeSucceededFuture(())
         }
         self.channel.run()
 
-        XCTAssertNotNil(err)
-        XCTAssertEqual((err as? NIOSSHError)?.type, .creatingChannelAfterClosure)
+        XCTAssertNotNil(err.value)
+        XCTAssertEqual((err.value as? NIOSSHError)?.type, .creatingChannelAfterClosure)
     }
 
     func testHandshakeSuccess() throws {
@@ -1163,7 +1440,7 @@ class EndToEndTests: XCTestCase {
 
         // Set up the connection, validate all is well.
         XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.client.pipeline.addHandler(handshaker).wait())
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(handshaker))
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
@@ -1204,7 +1481,7 @@ class EndToEndTests: XCTestCase {
 
         // Set up the connection, validate all is well.
         XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.client.pipeline.addHandler(handshaker).wait())
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(handshaker))
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
@@ -1244,11 +1521,14 @@ class EndToEndTests: XCTestCase {
         let handshaker = ClientHandshakeHandler(promise: promise)
 
         var harness = TestHarness()
-        harness.serverAuthBanner = .init(message: ClientHandshakeHandler.expectedAuthBannerMessage, languageTag: ClientHandshakeHandler.expectedAuthBannerLanguageTag)
+        harness.serverAuthBanner = .init(
+            message: ClientHandshakeHandler.expectedAuthBannerMessage,
+            languageTag: ClientHandshakeHandler.expectedAuthBannerLanguageTag
+        )
 
         // Set up the connection, validate all is well.
         XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.client.pipeline.addHandler(handshaker).wait())
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(handshaker))
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertNoThrow(try self.channel.interactInMemory())
 
@@ -1278,7 +1558,10 @@ class EndToEndTests: XCTestCase {
         }
 
         struct BadPasswordDelegate: NIOSSHClientUserAuthenticationDelegate {
-            func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
+            func nextAuthenticationType(
+                availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+                nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+            ) {
                 nextChallengePromise.fail(TestError.bang)
             }
         }
@@ -1291,7 +1574,7 @@ class EndToEndTests: XCTestCase {
 
         // Set up the connection, validate all is well.
         XCTAssertNoThrow(try self.channel.configureWithHarness(harness))
-        XCTAssertNoThrow(try self.channel.client.pipeline.addHandler(handshaker).wait())
+        XCTAssertNoThrow(try self.channel.client.pipeline.syncOperations.addHandler(handshaker))
         XCTAssertNoThrow(try self.channel.activate())
         XCTAssertNoThrow(try self.channel.interactInMemory())
 

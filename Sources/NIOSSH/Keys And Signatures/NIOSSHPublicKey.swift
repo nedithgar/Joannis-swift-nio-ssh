@@ -12,7 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-import Crypto
+@preconcurrency import Crypto
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -25,7 +25,7 @@ import NIOFoundationCompat
 /// to validate users.
 ///
 /// This key is not capable of signing, only verifying.
-public struct NIOSSHPublicKey: Hashable {
+public struct NIOSSHPublicKey: Sendable, Hashable {
     /// The actual key structure used to perform the key operations.
     internal var backingKey: BackingKey
 
@@ -39,7 +39,9 @@ public struct NIOSSHPublicKey: Hashable {
         //
         // We split on spaces, no more than twice. We then check if we know about the algorithm identifier and, if we
         // do, we parse the key.
-        var components = ArraySlice(openSSHPublicKey.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true))
+        var components = ArraySlice(
+            openSSHPublicKey.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        )
         guard let keyIdentifier = components.popFirst(), let keyData = components.popFirst() else {
             throw NIOSSHError.invalidOpenSSHPublicKey(reason: "invalid number of sections")
         }
@@ -100,10 +102,10 @@ extension NIOSSHPublicKey {
         case (.certified(let key), _):
             return key.isValidSignature(signature, for: digest)
         case (.ed25519, _),
-             (.ecdsaP256, _),
-             (.ecdsaP384, _),
-             (.ecdsaP521, _),
-             (.custom, _):
+            (.ecdsaP256, _),
+            (.ecdsaP384, _),
+            (.ecdsaP521, _),
+            (.custom, _):
             return false
         }
     }
@@ -125,10 +127,10 @@ extension NIOSSHPublicKey {
         case (.certified(let key), _):
             return key.isValidSignature(signature, for: bytes)
         case (.ed25519, _),
-             (.ecdsaP256, _),
-             (.ecdsaP384, _),
-             (.ecdsaP521, _),
-             (.custom, _):
+            (.ecdsaP256, _),
+            (.ecdsaP384, _),
+            (.ecdsaP521, _),
+            (.custom, _):
             return false
         }
     }
@@ -150,15 +152,16 @@ extension NIOSSHPublicKey {
         case (.certified(let key), _):
             return key.isValidSignature(signature, for: payload)
         case (.ed25519, _),
-             (.ecdsaP256, _),
-             (.ecdsaP384, _),
-             (.ecdsaP521, _),
-             (.custom, _):
+            (.ecdsaP256, _),
+            (.ecdsaP384, _),
+            (.ecdsaP521, _),
+            (.custom, _):
             return false
         }
     }
 }
 
+// swift-format-ignore: DontRepeatTypeInStaticProperties
 extension NIOSSHPublicKey {
     /// The various key types that can be used with NIOSSH.
     enum BackingKey {
@@ -167,7 +170,7 @@ extension NIOSSHPublicKey {
         case ecdsaP384(P384.Signing.PublicKey)
         case ecdsaP521(P521.Signing.PublicKey)
         case custom(NIOSSHPublicKeyProtocol)
-        case certified(NIOSSHCertifiedPublicKey) // This case recursively contains `NIOSSHPublicKey`.
+        case certified(NIOSSHCertifiedPublicKey)  // This case recursively contains `NIOSSHPublicKey`.
     }
 
     /// The prefix of an Ed25519 public key.
@@ -216,9 +219,7 @@ extension NIOSSHPublicKey {
     }
 
     static var customPublicKeyAlgorithmRegistrations: [PublicKeyAlgorithmRegistration] {
-        _CustomAlgorithms.publicKeyAlgorithmRegistrationsLock.withLock {
-            _CustomAlgorithms.publicKeyAlgorithmRegistrations
-        }
+        _CustomAlgorithms.publicKeyAlgorithmRegistrations.withLockedValue { $0 }
     }
 }
 
@@ -281,18 +282,18 @@ extension NIOSSHUserAuthenticationAlgorithm: Sendable {}
 extension NIOSSHUserAuthenticationAlgorithm.Certificate: Sendable {}
 #endif
 
-struct PublicKeyAlgorithmRegistration {
+struct PublicKeyAlgorithmRegistration: Sendable {
     var publicKey: NIOSSHPublicKeyProtocol.Type
     var signature: NIOSSHSignatureProtocol.Type
     var userAuthenticationAlgorithm: NIOSSHUserAuthenticationAlgorithm
 }
 
-enum UserAuthenticationPublicKeyForm: Hashable {
+enum UserAuthenticationPublicKeyForm: Hashable, Sendable {
     case plain
     case certificate
 }
 
-enum UserAuthenticationAlgorithmParserIdentity: Hashable {
+enum UserAuthenticationAlgorithmParserIdentity: Hashable, Sendable {
     case bundledEd25519
     case bundledECDSAP256
     case bundledECDSAP384
@@ -301,7 +302,7 @@ enum UserAuthenticationAlgorithmParserIdentity: Hashable {
 }
 
 /// The meaning assigned to a user-authentication algorithm name.
-struct UserAuthenticationAlgorithmBinding: Hashable {
+struct UserAuthenticationAlgorithmBinding: Hashable, Sendable {
     var publicKeyParser: UserAuthenticationAlgorithmParserIdentity
     var publicKeyPrefix: String
     var publicKeyForm: UserAuthenticationPublicKeyForm
@@ -309,7 +310,7 @@ struct UserAuthenticationAlgorithmBinding: Hashable {
     var signaturePrefix: String
 }
 
-struct NamedUserAuthenticationAlgorithmBinding {
+struct NamedUserAuthenticationAlgorithmBinding: Sendable {
     var names: [String]
     var binding: UserAuthenticationAlgorithmBinding
 }
@@ -382,8 +383,9 @@ extension NIOSSHPublicKey {
         case .custom(let key):
             return Self.registrations(for: key).lazy.compactMap { registration in
                 let algorithm = registration.userAuthenticationAlgorithm
-                guard algorithm.name == algorithmIdentifier
-                    || algorithm.aliases.contains(algorithmIdentifier)
+                guard
+                    algorithm.name == algorithmIdentifier
+                        || algorithm.aliases.contains(algorithmIdentifier)
                 else {
                     return nil
                 }
@@ -397,8 +399,9 @@ extension NIOSSHPublicKey {
             case .custom(let key):
                 return Self.registrations(for: key).lazy.compactMap { registration in
                     let algorithm = registration.userAuthenticationAlgorithm
-                    guard algorithm.name == algorithmIdentifier
-                        || algorithm.aliases.contains(algorithmIdentifier),
+                    guard
+                        algorithm.name == algorithmIdentifier
+                            || algorithm.aliases.contains(algorithmIdentifier),
                         let certificateAlgorithm = algorithm.certificate
                     else {
                         return nil
@@ -410,7 +413,10 @@ extension NIOSSHPublicKey {
                 }.first
             case .ed25519:
                 return algorithmIdentifier == String(Self.ed25519PublicKeyPrefix)
-                    ? .init(name: String(NIOSSHCertifiedPublicKey.ed25519KeyPrefix), signaturePrefix: algorithmIdentifier)
+                    ? .init(
+                        name: String(NIOSSHCertifiedPublicKey.ed25519KeyPrefix),
+                        signaturePrefix: algorithmIdentifier
+                    )
                     : nil
             case .ecdsaP256:
                 return algorithmIdentifier == String(Self.ecdsaP256PublicKeyPrefix)
@@ -453,8 +459,9 @@ extension NIOSSHPublicKey {
         case .custom(let key):
             return Self.registrations(for: key).lazy.compactMap { registration in
                 let algorithm = registration.userAuthenticationAlgorithm
-                guard algorithm.name == name
-                    || algorithm.aliases.contains(name)
+                guard
+                    algorithm.name == name
+                        || algorithm.aliases.contains(name)
                 else {
                     return nil
                 }
@@ -521,7 +528,7 @@ extension NIOSSHPublicKey {
     }
 }
 
-public enum NIOSSHAlgorithms {
+public enum NIOSSHAlgorithms: Sendable {
     private static let bundledUserAuthenticationAlgorithmBindings: [NamedUserAuthenticationAlgorithmBinding] = [
         .init(
             names: [String(NIOSSHPublicKey.ed25519PublicKeyPrefix)],
@@ -640,17 +647,17 @@ public enum NIOSSHAlgorithms {
     }
 
     public static func register(keyExchangeAlgorithm type: NIOSSHKeyExchangeAlgorithmProtocol.Type) {
-        _CustomAlgorithms.keyExchangeAlgorithmsLock.withLockVoid {
-            if !_CustomAlgorithms.keyExchangeAlgorithms.contains(where: { ObjectIdentifier($0) == ObjectIdentifier(type) }) {
-                _CustomAlgorithms.keyExchangeAlgorithms.append(type)
+        _CustomAlgorithms.keyExchangeAlgorithms.withLockedValue { algorithms in
+            if !algorithms.contains(where: { ObjectIdentifier($0) == ObjectIdentifier(type) }) {
+                algorithms.append(type)
             }
         }
     }
 
     public static func register(transportProtectionScheme type: NIOSSHTransportProtection.Type) {
-        _CustomAlgorithms.transportProtectionSchemesLock.withLockVoid {
-            if !_CustomAlgorithms.transportProtectionSchemes.contains(where: { ObjectIdentifier($0) == ObjectIdentifier(type) }) {
-                _CustomAlgorithms.transportProtectionSchemes.append(type)
+        _CustomAlgorithms.transportProtectionSchemes.withLockedValue { algorithms in
+            if !algorithms.contains(where: { ObjectIdentifier($0) == ObjectIdentifier(type) }) {
+                algorithms.append(type)
             }
         }
     }
@@ -679,7 +686,7 @@ public enum NIOSSHAlgorithms {
         signature: Signature.Type,
         userAuthenticationAlgorithm: NIOSSHUserAuthenticationAlgorithm
     ) {
-        _CustomAlgorithms.publicKeyAlgorithmRegistrationsLock.withLockVoid {
+        _CustomAlgorithms.publicKeyAlgorithmRegistrations.withLockedValue { registrations in
             let publicKeyTypeIdentifier = ObjectIdentifier(type)
             let signatureTypeIdentifier = ObjectIdentifier(signature)
             let signaturePrefix = Signature.signaturePrefix
@@ -692,11 +699,13 @@ public enum NIOSSHAlgorithms {
                 !signaturePrefix.isEmpty && !Self.bundledSignaturePrefixes.contains(signaturePrefix),
                 "Custom signature identifiers must be non-empty and must not overlap bundled algorithms"
             )
-            let registrationsUsingSignaturePrefix = _CustomAlgorithms.publicKeyAlgorithmRegistrations.filter {
+            let registrationsUsingSignaturePrefix = registrations.filter {
                 $0.signature.signaturePrefix == signaturePrefix
             }
             precondition(
-                registrationsUsingSignaturePrefix.allSatisfy { ObjectIdentifier($0.signature) == signatureTypeIdentifier },
+                registrationsUsingSignaturePrefix.allSatisfy {
+                    ObjectIdentifier($0.signature) == signatureTypeIdentifier
+                },
                 "A signature identifier must use one globally consistent parser type"
             )
 
@@ -711,11 +720,12 @@ public enum NIOSSHAlgorithms {
                 "Custom public-key blob identifiers must not overlap bundled algorithms"
             )
             let otherRegisteredBlobPrefixes = Set(
-                _CustomAlgorithms.publicKeyAlgorithmRegistrations
+                registrations
                     .filter { ObjectIdentifier($0.publicKey) != publicKeyTypeIdentifier }
                     .flatMap { registration -> [String] in
                         var prefixes = [registration.publicKey.publicKeyPrefix]
-                        if let certificatePrefix = registration.userAuthenticationAlgorithm.certificate?.publicKeyPrefix {
+                        if let certificatePrefix = registration.userAuthenticationAlgorithm.certificate?.publicKeyPrefix
+                        {
                             prefixes.append(certificatePrefix)
                         }
                         return prefixes
@@ -742,13 +752,14 @@ public enum NIOSSHAlgorithms {
             )
             precondition(
                 Self.userAuthenticationAlgorithmBindings(
-                    for: _CustomAlgorithms.publicKeyAlgorithmRegistrations + [newRegistration]
+                    for: registrations + [newRegistration]
                 ) != nil,
                 "A user-authentication identifier must resolve to one key format, key form, and signature algorithm"
             )
 
             if let certificatePrefix = userAuthenticationAlgorithm.certificate?.publicKeyPrefix {
-                let registeredPrefixes = _CustomAlgorithms.publicKeyAlgorithmRegistrations.compactMap { registration -> String? in
+                let registeredPrefixes = registrations.compactMap {
+                    registration -> String? in
                     guard ObjectIdentifier(registration.publicKey) == publicKeyTypeIdentifier else {
                         return nil
                     }
@@ -759,50 +770,37 @@ public enum NIOSSHAlgorithms {
                     "All algorithms for a custom public key must use the same canonical certificate format"
                 )
             }
-            let alreadyRegistered = _CustomAlgorithms.publicKeyAlgorithmRegistrations.contains { registration in
+            let alreadyRegistered = registrations.contains { registration in
                 ObjectIdentifier(registration.publicKey) == publicKeyTypeIdentifier
                     && ObjectIdentifier(registration.signature) == signatureTypeIdentifier
                     && registration.userAuthenticationAlgorithm == userAuthenticationAlgorithm
             }
             if !alreadyRegistered {
-                _CustomAlgorithms.publicKeyAlgorithmRegistrations.append(newRegistration)
+                registrations.append(newRegistration)
             }
         }
     }
 
     /// Used for our unit tests
     internal static func unregisterAlgorithms() {
-        _CustomAlgorithms.transportProtectionSchemesLock.withLockVoid {
-            _CustomAlgorithms.transportProtectionSchemes = []
-        }
-        _CustomAlgorithms.publicKeyAlgorithmRegistrationsLock.withLockVoid {
-            _CustomAlgorithms.publicKeyAlgorithmRegistrations = []
-        }
-        _CustomAlgorithms.keyExchangeAlgorithmsLock.withLockVoid {
-            _CustomAlgorithms.keyExchangeAlgorithms = []
-        }
+        _CustomAlgorithms.transportProtectionSchemes.withLockedValue { $0.removeAll() }
+        _CustomAlgorithms.publicKeyAlgorithmRegistrations.withLockedValue { $0.removeAll() }
+        _CustomAlgorithms.keyExchangeAlgorithms.withLockedValue { $0.removeAll() }
     }
 }
 
 internal var customTransportProtectionSchemes: [NIOSSHTransportProtection.Type] {
-    _CustomAlgorithms.transportProtectionSchemesLock.withLock {
-        _CustomAlgorithms.transportProtectionSchemes
-    }
+    _CustomAlgorithms.transportProtectionSchemes.withLockedValue { $0 }
 }
 
 internal var customKeyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type] {
-    _CustomAlgorithms.keyExchangeAlgorithmsLock.withLock {
-        _CustomAlgorithms.keyExchangeAlgorithms
-    }
+    _CustomAlgorithms.keyExchangeAlgorithms.withLockedValue { $0 }
 }
 
-private enum _CustomAlgorithms {
-    static var transportProtectionSchemesLock = NIOLock()
-    static var transportProtectionSchemes = [NIOSSHTransportProtection.Type]()
-    static var keyExchangeAlgorithmsLock = NIOLock()
-    static var keyExchangeAlgorithms = [NIOSSHKeyExchangeAlgorithmProtocol.Type]()
-    static var publicKeyAlgorithmRegistrationsLock = NIOLock()
-    static var publicKeyAlgorithmRegistrations: [PublicKeyAlgorithmRegistration] = []
+private enum _CustomAlgorithms: Sendable {
+    static let transportProtectionSchemes = NIOLockedValueBox<[NIOSSHTransportProtection.Type]>([])
+    static let keyExchangeAlgorithms = NIOLockedValueBox<[NIOSSHKeyExchangeAlgorithmProtocol.Type]>([])
+    static let publicKeyAlgorithmRegistrations = NIOLockedValueBox<[PublicKeyAlgorithmRegistration]>([])
 }
 
 extension NIOSSHPublicKey.BackingKey: Equatable {
@@ -819,16 +817,15 @@ extension NIOSSHPublicKey.BackingKey: Equatable {
             return lhs.rawRepresentation == rhs.rawRepresentation
         case (.custom(let lhs), .custom(let rhs)):
             return
-                lhs.publicKeyPrefix == rhs.publicKeyPrefix &&
-                lhs.rawRepresentation == rhs.rawRepresentation
+                lhs.publicKeyPrefix == rhs.publicKeyPrefix && lhs.rawRepresentation == rhs.rawRepresentation
         case (.certified(let lhs), .certified(let rhs)):
             return lhs == rhs
         case (.ed25519, _),
-             (.ecdsaP256, _),
-             (.ecdsaP384, _),
-             (.ecdsaP521, _),
-             (.custom, _),
-             (.certified, _):
+            (.ecdsaP256, _),
+            (.ecdsaP384, _),
+            (.ecdsaP521, _),
+            (.custom, _),
+            (.certified, _):
             return false
         }
     }
@@ -952,7 +949,9 @@ extension ByteBuffer {
         }
     }
 
-    mutating func readPublicKeyWithoutPrefixForIdentifier<Bytes: Collection>(_ keyIdentifierBytes: Bytes) throws -> NIOSSHPublicKey? where Bytes.Element == UInt8 {
+    mutating func readPublicKeyWithoutPrefixForIdentifier<Bytes: Collection>(
+        _ keyIdentifierBytes: Bytes
+    ) throws -> NIOSSHPublicKey? where Bytes.Element == UInt8 {
         try self.rewindOnNilOrError { buffer in
             if keyIdentifierBytes.elementsEqual(NIOSSHPublicKey.ed25519PublicKeyPrefix) {
                 return try buffer.readEd25519PublicKey()
@@ -1033,7 +1032,8 @@ extension ByteBuffer {
             return nil
         }
         guard domainParameter.readableBytesView.elementsEqual("nistp256".utf8) else {
-            let unexpectedParameter = domainParameter.readString(length: domainParameter.readableBytes) ?? "<unknown domain parameter>"
+            let unexpectedParameter =
+                domainParameter.readString(length: domainParameter.readableBytes) ?? "<unknown domain parameter>"
             throw NIOSSHError.invalidDomainParametersForKey(parameters: unexpectedParameter)
         }
 
@@ -1056,7 +1056,8 @@ extension ByteBuffer {
             return nil
         }
         guard domainParameter.readableBytesView.elementsEqual("nistp384".utf8) else {
-            let unexpectedParameter = domainParameter.readString(length: domainParameter.readableBytes) ?? "<unknown domain parameter>"
+            let unexpectedParameter =
+                domainParameter.readString(length: domainParameter.readableBytes) ?? "<unknown domain parameter>"
             throw NIOSSHError.invalidDomainParametersForKey(parameters: unexpectedParameter)
         }
 
@@ -1079,7 +1080,8 @@ extension ByteBuffer {
             return nil
         }
         guard domainParameter.readableBytesView.elementsEqual("nistp521".utf8) else {
-            let unexpectedParameter = domainParameter.readString(length: domainParameter.readableBytes) ?? "<unknown domain parameter>"
+            let unexpectedParameter =
+                domainParameter.readString(length: domainParameter.readableBytes) ?? "<unknown domain parameter>"
             throw NIOSSHError.invalidDomainParametersForKey(parameters: unexpectedParameter)
         }
 

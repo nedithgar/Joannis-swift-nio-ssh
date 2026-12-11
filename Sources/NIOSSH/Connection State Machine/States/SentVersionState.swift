@@ -27,16 +27,24 @@ extension SSHConnectionStateMachine {
         var serializer: SSHPacketSerializer
 
         let connectionAttributes: SSHConnectionStateMachine.Attributes
-        
+
         private let allocator: ByteBufferAllocator
 
-        init(idleState state: IdleState, allocator: ByteBufferAllocator, maximumPacketSize: Int) {
+        init(idleState state: IdleState, allocator: ByteBufferAllocator) {
             self.role = state.role
             self.serializer = state.serializer
 
-            self.parser = SSHPacketParser(allocator: allocator, maximumPacketSize: maximumPacketSize)
+            self.parser = SSHPacketParser(
+                isServer: self.role.isServer,
+                allocator: allocator,
+                maximumPacketSize: self.role.maximumPacketSize
+            )
             self.allocator = allocator
             self.connectionAttributes = state.connectionAttributes
+        }
+
+        mutating func bufferInboundData(_ data: inout ByteBuffer) {
+            self.parser.append(bytes: &data)
         }
     }
 }

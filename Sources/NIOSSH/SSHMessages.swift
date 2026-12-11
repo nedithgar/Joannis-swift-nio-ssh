@@ -626,18 +626,20 @@ extension ByteBuffer {
                 return nil
             }
 
-            return .init(cookie: cookie,
-                         keyExchangeAlgorithms: keyExchangeAlgorithms,
-                         serverHostKeyAlgorithms: serverHostKeyAlgorithms,
-                         encryptionAlgorithmsClientToServer: encryptionAlgorithmsClientToServer,
-                         encryptionAlgorithmsServerToClient: encryptionAlgorithmsServerToClient,
-                         macAlgorithmsClientToServer: macAlgorithmsClientToServer,
-                         macAlgorithmsServerToClient: macAlgorithmsServerToClient,
-                         compressionAlgorithmsClientToServer: compressionAlgorithmsClientToServer,
-                         compressionAlgorithmsServerToClient: compressionAlgorithmsServerToClient,
-                         languagesClientToServer: languagesClientToServer,
-                         languagesServerToClient: languagesServerToClient,
-                         firstKexPacketFollows: firstKexPacketFollows)
+            return .init(
+                cookie: cookie,
+                keyExchangeAlgorithms: keyExchangeAlgorithms,
+                serverHostKeyAlgorithms: serverHostKeyAlgorithms,
+                encryptionAlgorithmsClientToServer: encryptionAlgorithmsClientToServer,
+                encryptionAlgorithmsServerToClient: encryptionAlgorithmsServerToClient,
+                macAlgorithmsClientToServer: macAlgorithmsClientToServer,
+                macAlgorithmsServerToClient: macAlgorithmsServerToClient,
+                compressionAlgorithmsClientToServer: compressionAlgorithmsClientToServer,
+                compressionAlgorithmsServerToClient: compressionAlgorithmsServerToClient,
+                languagesClientToServer: languagesClientToServer,
+                languagesServerToClient: languagesServerToClient,
+                firstKexPacketFollows: firstKexPacketFollows
+            )
         }
     }
 
@@ -717,7 +719,8 @@ extension ByteBuffer {
                         return nil
                     }
 
-                    guard let resolvedAlgorithm = publicKey.userAuthenticationAlgorithm(named: authenticationAlgorithm) else {
+                    guard let resolvedAlgorithm = publicKey.userAuthenticationAlgorithm(named: authenticationAlgorithm)
+                    else {
                         throw NIOSSHError.invalidSSHMessage(reason: "algorithm and key mismatch in user auth request")
                     }
 
@@ -784,7 +787,7 @@ extension ByteBuffer {
     mutating func readUserAuthBannerMessage() -> SSHMessage.UserAuthBannerMessage? {
         self.rewindReaderOnNil { `self` in
             guard let message = self.readSSHStringAsString(),
-                  let languageTag = self.readSSHStringAsString()
+                let languageTag = self.readSSHStringAsString()
             else {
                 return nil
             }
@@ -905,12 +908,20 @@ extension ByteBuffer {
                 }
 
                 guard portListening <= UInt16.max, originatorPort <= UInt16.max else {
-                    throw NIOSSHError.unknownPacketType(diagnostic: "Invalid port values: \(portListening) \(originatorPort)")
+                    throw NIOSSHError.unknownPacketType(
+                        diagnostic: "Invalid port values: \(portListening) \(originatorPort)"
+                    )
                 }
 
                 let originator = try SocketAddress(ipAddress: originatorIP, port: Int(originatorPort))
 
-                type = .forwardedTCPIP(.init(hostListening: hostListening, portListening: UInt16(portListening), originatorAddress: originator))
+                type = .forwardedTCPIP(
+                    .init(
+                        hostListening: hostListening,
+                        portListening: UInt16(portListening),
+                        originatorAddress: originator
+                    )
+                )
 
             case "direct-tcpip":
                 guard
@@ -923,18 +934,31 @@ extension ByteBuffer {
                 }
 
                 guard portToConnectTo <= UInt16.max, originatorPort <= UInt16.max else {
-                    throw NIOSSHError.unknownPacketType(diagnostic: "Invalid port values: \(portToConnectTo) \(originatorPort)")
+                    throw NIOSSHError.unknownPacketType(
+                        diagnostic: "Invalid port values: \(portToConnectTo) \(originatorPort)"
+                    )
                 }
 
                 let originator = try SocketAddress(ipAddress: originatorIP, port: Int(originatorPort))
 
-                type = .directTCPIP(.init(hostToConnectTo: hostToConnectTo, portToConnectTo: UInt16(portToConnectTo), originatorAddress: originator))
+                type = .directTCPIP(
+                    .init(
+                        hostToConnectTo: hostToConnectTo,
+                        portToConnectTo: UInt16(portToConnectTo),
+                        originatorAddress: originator
+                    )
+                )
 
             default:
                 throw NIOSSHError.unknownPacketType(diagnostic: "Channel request with \(typeRawValue)")
             }
 
-            return SSHMessage.ChannelOpenMessage(type: type, senderChannel: senderChannel, initialWindowSize: initialWindowSize, maximumPacketSize: maximumPacketSize)
+            return SSHMessage.ChannelOpenMessage(
+                type: type,
+                senderChannel: senderChannel,
+                initialWindowSize: initialWindowSize,
+                maximumPacketSize: maximumPacketSize
+            )
         }
     }
 
@@ -949,7 +973,12 @@ extension ByteBuffer {
                 return nil
             }
 
-            return SSHMessage.ChannelOpenConfirmationMessage(recipientChannel: recipientChannel, senderChannel: senderChannel, initialWindowSize: initialWindowSize, maximumPacketSize: maximumPacketSize)
+            return SSHMessage.ChannelOpenConfirmationMessage(
+                recipientChannel: recipientChannel,
+                senderChannel: senderChannel,
+                initialWindowSize: initialWindowSize,
+                maximumPacketSize: maximumPacketSize
+            )
         }
     }
 
@@ -964,7 +993,12 @@ extension ByteBuffer {
                 return nil
             }
 
-            return SSHMessage.ChannelOpenFailureMessage(recipientChannel: recipientChannel, reasonCode: reasonCode, description: description, language: language)
+            return SSHMessage.ChannelOpenFailureMessage(
+                recipientChannel: recipientChannel,
+                reasonCode: reasonCode,
+                description: description,
+                language: language
+            )
         }
     }
 
@@ -1005,7 +1039,11 @@ extension ByteBuffer {
                 return nil
             }
 
-            return SSHMessage.ChannelExtendedDataMessage(recipientChannel: recipientChannel, dataTypeCode: code, data: data)
+            return SSHMessage.ChannelExtendedDataMessage(
+                recipientChannel: recipientChannel,
+                dataTypeCode: code,
+                data: data
+            )
         }
     }
 
@@ -1090,12 +1128,16 @@ extension ByteBuffer {
                     return nil
                 }
 
-                type = .ptyReq(.init(termVariable: termVariable,
-                                     characterWidth: termWidth,
-                                     rowHeight: termHeight,
-                                     pixelWidth: pixelWidth,
-                                     pixelHeight: pixelHeight,
-                                     terminalModes: try encodedTerminalModes.readSSHTerminalModes()))
+                type = .ptyReq(
+                    .init(
+                        termVariable: termVariable,
+                        characterWidth: termWidth,
+                        rowHeight: termHeight,
+                        pixelWidth: pixelWidth,
+                        pixelHeight: pixelHeight,
+                        terminalModes: try encodedTerminalModes.readSSHTerminalModes()
+                    )
+                )
             case "shell":
                 type = .shell
             case "subsystem":
@@ -1113,7 +1155,14 @@ extension ByteBuffer {
                     return nil
                 }
 
-                type = .windowChange(.init(characterWidth: termWidth, rowHeight: termHeight, pixelWidth: pixelWidth, pixelHeight: pixelHeight))
+                type = .windowChange(
+                    .init(
+                        characterWidth: termWidth,
+                        rowHeight: termHeight,
+                        pixelWidth: pixelWidth,
+                        pixelHeight: pixelHeight
+                    )
+                )
             case "xon-xoff":
                 guard let clientCanDo = self.readSSHBoolean() else {
                     return nil
@@ -1129,7 +1178,11 @@ extension ByteBuffer {
                 type = .unknown
             }
 
-            return SSHMessage.ChannelRequestMessage(recipientChannel: recipientChannel, type: type, wantReply: wantReply)
+            return SSHMessage.ChannelRequestMessage(
+                recipientChannel: recipientChannel,
+                type: type,
+                wantReply: wantReply
+            )
         }
     }
 
@@ -1336,7 +1389,20 @@ extension ByteBuffer {
     }
 
     mutating func writeAlgorithms(_ algorithms: [Substring]) -> Int {
-        self.writeSSHString(algorithms.joined(separator: ",").utf8)
+        /// Work around the lack of sepicalized `[Substring].join` since Swift 5.9:
+        ///
+        /// - See: https://github.com/apple/swift/issues/69883
+        var joinedAlgorithms: [UInt8] = []
+        joinedAlgorithms.reserveCapacity(algorithms.reduce(0) { $0 + $1.count + 1 })
+        var iterator = algorithms.makeIterator()
+        if let algorithm = iterator.next() {
+            joinedAlgorithms.append(contentsOf: algorithm.utf8)
+            while let algorithm = iterator.next() {
+                joinedAlgorithms.append(UInt8(ascii: ","))
+                joinedAlgorithms.append(contentsOf: algorithm.utf8)
+            }
+        }
+        return self.writeSSHString(joinedAlgorithms)
     }
 
     mutating func writeUserAuthRequestMessage(_ message: SSHMessage.UserAuthRequestMessage) -> Int {

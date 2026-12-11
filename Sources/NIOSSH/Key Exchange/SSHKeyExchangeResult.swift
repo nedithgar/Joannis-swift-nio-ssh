@@ -12,7 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-import Crypto
+@preconcurrency import Crypto
 import NIOCore
 
 /// The result of a round of key exchange.
@@ -51,7 +51,7 @@ extension KeyExchangeResult: Equatable {}
 /// Of these types, the encryption keys and the MAC keys are intended to be secret, and so
 /// we store them in the `SymmetricKey` types. The IVs do not need to be secret, and so are
 /// stored in regular heap buffers.
-public struct NIOSSHSessionKeys {
+public struct NIOSSHSessionKeys: Sendable {
     public var initialInboundIV: [UInt8]
 
     public var initialOutboundIV: [UInt8]
@@ -64,7 +64,14 @@ public struct NIOSSHSessionKeys {
 
     public var outboundMACKey: SymmetricKey
 
-    public init(initialInboundIV: [UInt8], initialOutboundIV: [UInt8], inboundEncryptionKey: SymmetricKey, outboundEncryptionKey: SymmetricKey, inboundMACKey: SymmetricKey, outboundMACKey: SymmetricKey) {
+    public init(
+        initialInboundIV: [UInt8],
+        initialOutboundIV: [UInt8],
+        inboundEncryptionKey: SymmetricKey,
+        outboundEncryptionKey: SymmetricKey,
+        inboundMACKey: SymmetricKey,
+        outboundMACKey: SymmetricKey
+    ) {
         self.initialInboundIV = initialInboundIV
         self.initialOutboundIV = initialOutboundIV
         self.inboundEncryptionKey = inboundEncryptionKey
@@ -82,7 +89,7 @@ extension NIOSSHSessionKeys: Equatable {}
 /// hash function invocations. The output of these hash functions is truncated to an appropriate
 /// length as needed, which means we need to ensure the code doing the calculation knows how
 /// to truncate appropriately.
-public struct ExpectedKeySizes {
+public struct ExpectedKeySizes: Sendable {
     public var ivSize: Int
 
     public var encryptionKeySize: Int
@@ -95,3 +102,5 @@ public struct ExpectedKeySizes {
         self.macKeySize = macKeySize
     }
 }
+
+extension ExpectedKeySizes: Hashable {}

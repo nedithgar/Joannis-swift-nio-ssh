@@ -35,16 +35,15 @@ import NIOCore
 ///
 /// SSH technically negotiates the cipher and MAC separately, but in swift-nio-ssh we treat them as a single unified entity.
 /// We do this because some implementations fundamentally tie these two operations together (e.g. AES GCM). This means that
-/// implementations that support negotiating multiple MACs for the same cipher must expose multiple objects for the full set of
-/// variants they support. In general this should be reasonably straightforward, though it does unfortunately rather increase the
-/// size of the cipher/MAC lookup table.
+/// implementations supporting multiple MACs for the same cipher advertise them in `macNames`. The negotiated MAC
+/// is passed to `keySizes(forMac:)` and `init(initialKeys:mac:)` so the implementation can select the matching variant.
 ///
 /// ### Invariants
 ///
 /// Implementers of this protocol **must not** expose unauthenticated plaintext, except for the length field. This
 /// is required by the SSH protocol, and swift-nio-ssh does its best to treat the length field as fundamentally
 /// untrusted information.
-public protocol NIOSSHTransportProtection: AnyObject {
+public protocol NIOSSHTransportProtection: AnyObject, _NIOSSHSendableMetatype {
     /// The name of the cipher portion of this transport protection scheme as negotiated on the wire.
     static var cipherName: String { get }
 
@@ -59,7 +58,14 @@ public protocol NIOSSHTransportProtection: AnyObject {
     static func keySizes(forMac mac: String?) throws -> ExpectedKeySizes
 
     /// The number of bytes consumed by the MAC
+    ///
+    /// Must be between 0 and 64 inclusive, and must not change. A negotiated scheme reporting any
+    /// other value fails the key exchange.
     var macBytes: Int { get }
+
+    /// Whether the length of the packet will be encrypted. If length is not encrypted, it should be counted
+    /// when padding size is calculated.
+    var lengthEncrypted: Bool { get }
 
     /// Create a new instance of this transport protection scheme with the given keys.
     init(initialKeys: NIOSSHSessionKeys, mac: String?) throws
@@ -90,7 +96,11 @@ public protocol NIOSSHTransportProtection: AnyObject {
     func decryptAndVerifyRemainingPacket(_ source: inout ByteBuffer, sequenceNumber: UInt32) throws -> ByteBuffer
 
     /// Encrypt an entire outbound packet
-    func encryptPacket(_ packet: NIOSSHEncryptablePayload, to outboundBuffer: inout ByteBuffer, sequenceNumber: UInt32) throws
+    func encryptPacket(
+        _ packet: NIOSSHEncryptablePayload,
+        to outboundBuffer: inout ByteBuffer,
+        sequenceNumber: UInt32
+    ) throws
 }
 
 extension NIOSSHTransportProtection {
@@ -98,5 +108,21 @@ extension NIOSSHTransportProtection {
     var cipherBlockSize: Int {
         // We just delegate to the static.
         Self.cipherBlockSize
+    }
+
+    /// Returns this scheme's MAC length, if it is one the packet parser supports.
+    ///
+    /// Schemes can be supplied by users, and keeping the MAC length within `0...Constants.maximumMACLength`
+    /// is what guarantees the parser's packet length arithmetic cannot overflow. `macBytes` is read only
+    /// once, so the value returned is the value checked. The remote peer chooses which of the offered
+    /// schemes is used, so an unsupported scheme fails the connection rather than trapping.
+    ///
+    /// - Throws: `NIOSSHError.keyExchangeNegotiationFailure` if `macBytes` is out of range.
+    func validatedMACLength() throws -> UInt32 {
+        let macBytes = self.macBytes
+        guard (0...Constants.maximumMACLength).contains(macBytes) else {
+            throw NIOSSHError.unsupportedMACLength(cipherName: Self.cipherName, macBytes: macBytes)
+        }
+        return UInt32(macBytes)
     }
 }

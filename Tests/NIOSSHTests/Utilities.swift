@@ -13,12 +13,18 @@
 //===----------------------------------------------------------------------===//
 
 import Crypto
-import NIO
 import NIOCore
-@testable import NIOSSH
 import XCTest
 
-func assertNoThrowWithValue<T>(_ body: @autoclosure () throws -> T, defaultValue: T? = nil, message: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> T {
+@testable import NIOSSH
+
+func assertNoThrowWithValue<T>(
+    _ body: @autoclosure () throws -> T,
+    defaultValue: T? = nil,
+    message: String? = nil,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) throws -> T {
     do {
         return try body()
     } catch {
@@ -109,6 +115,7 @@ enum InsecureEncryptionAlgorithm {
     }
 }
 
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
 class TestTransportProtection: NIOSSHTransportProtection {
     enum TestError: Error {
         case doubleDecode
@@ -118,8 +125,19 @@ class TestTransportProtection: NIOSSHTransportProtection {
         16
     }
 
+    static let tagLength = 32
+
+    /// Overrides the MAC length reported to the packet parser by ``macBytes``, to test the parser's
+    /// handling of a scheme's MAC length. The tag actually written and verified is always ``tagLength``
+    /// bytes, so this is only useful for tests that stop before a whole packet is decrypted.
+    var macBytesOverride: Int?
+
     var macBytes: Int {
-        32
+        self.macBytesOverride ?? Self.tagLength
+    }
+
+    var lengthEncrypted: Bool {
+        true
     }
 
     static var cipherName: String {
@@ -130,7 +148,7 @@ class TestTransportProtection: NIOSSHTransportProtection {
         []
     }
 
-    static func keySizes(forMac mac: String?) throws -> ExpectedKeySizes {
+    static func keySizes(forMac mac: String?) -> ExpectedKeySizes {
         .init(ivSize: 12, encryptionKeySize: 16, macKeySize: 16)
     }
 
@@ -141,8 +159,8 @@ class TestTransportProtection: NIOSSHTransportProtection {
 
     private var lastFirstBlock: ByteBufferView?
 
-    required init(initialKeys: NIOSSHSessionKeys, mac: String?) throws {
-        let keySizes = try Self.keySizes(forMac: mac)
+    required init(initialKeys: NIOSSHSessionKeys, mac: String? = nil) {
+        let keySizes = Self.keySizes(forMac: mac)
         precondition(initialKeys.outboundEncryptionKey.bitCount == keySizes.encryptionKeySize * 8)
         precondition(initialKeys.inboundEncryptionKey.bitCount == keySizes.encryptionKeySize * 8)
         self.outboundEncryptionKey = initialKeys.outboundEncryptionKey.withUnsafeBytes {
@@ -156,7 +174,7 @@ class TestTransportProtection: NIOSSHTransportProtection {
     }
 
     func updateKeys(_ newKeys: NIOSSHSessionKeys) throws {
-        let keySizes = try Self.keySizes(forMac: nil)
+        let keySizes = Self.keySizes(forMac: nil)
         precondition(newKeys.outboundEncryptionKey.bitCount == keySizes.encryptionKeySize * 8)
         precondition(newKeys.inboundEncryptionKey.bitCount == keySizes.encryptionKeySize * 8)
         self.outboundEncryptionKey = newKeys.outboundEncryptionKey.withUnsafeBytes {
@@ -185,7 +203,10 @@ class TestTransportProtection: NIOSSHTransportProtection {
 
         self.lastFirstBlock = ciphertextView
 
-        let plaintext = InsecureEncryptionAlgorithm.decrypt(key: self.inboundEncryptionKey, ciphertext: ByteBuffer(bytes: ciphertextView))
+        let plaintext = InsecureEncryptionAlgorithm.decrypt(
+            key: self.inboundEncryptionKey,
+            ciphertext: ByteBuffer(bytes: ciphertextView)
+        )
 
         source.setBytes(plaintext.readableBytesView, at: index)
     }
@@ -200,8 +221,8 @@ class TestTransportProtection: NIOSSHTransportProtection {
         }
 
         // First block is expected to be decoded by decodeFirstBlock
-        if source.readableBytes > self.macBytes {
-            guard let ciphertext = source.readSlice(length: source.readableBytes - 32),
+        if source.readableBytes > Self.tagLength {
+            guard let ciphertext = source.readSlice(length: source.readableBytes - Self.tagLength),
                 ciphertext.readableBytes > 0, ciphertext.readableBytes % Self.cipherBlockSize == 0
             else {
                 // The only way this fails is if the payload doesn't match this encryption scheme.
@@ -212,11 +233,17 @@ class TestTransportProtection: NIOSSHTransportProtection {
             plaintext.writeBuffer(&tail)
         }
 
-        guard let tagView = source.readSlice(length: 32)?.readableBytesView else {
+        guard let tagView = source.readSlice(length: Self.tagLength)?.readableBytesView else {
             throw NIOSSHError.invalidEncryptedPacketLength
         }
 
-        guard HMAC<SHA256>.isValidAuthenticationCode(tagView, authenticating: plaintext.readableBytesView, using: self.inboundMACKey) else {
+        guard
+            HMAC<SHA256>.isValidAuthenticationCode(
+                tagView,
+                authenticating: plaintext.readableBytesView,
+                using: self.inboundMACKey
+            )
+        else {
             preconditionFailure("authentication failure")
         }
 
@@ -226,41 +253,78 @@ class TestTransportProtection: NIOSSHTransportProtection {
         return plaintext.readSlice(length: plaintext.readableBytes - Int(paddingLength))!
     }
 
-    func encryptPacket(_ packet: NIOSSHEncryptablePayload, to outboundBuffer: inout ByteBuffer, sequenceNumber: UInt32) throws {
-        let packetLengthIndex = outboundBuffer.writerIndex
-        let packetLengthLength = MemoryLayout<UInt32>.size
-        let packetPaddingIndex = outboundBuffer.writerIndex + packetLengthLength
-        let packetPaddingLength = MemoryLayout<UInt8>.size
+    func encryptPacket(
+        _ packet: NIOSSHEncryptablePayload,
+        to outboundBuffer: inout ByteBuffer,
+        sequenceNumber: UInt32
+    ) throws {
+        let readerIndex = outboundBuffer.readerIndex
+        outboundBuffer.moveReaderIndex(to: outboundBuffer.writerIndex)
+        outboundBuffer.writeSSHPacket(
+            message: packet.message,
+            lengthEncrypted: self.lengthEncrypted,
+            blockSize: Self.cipherBlockSize
+        )
+        defer { outboundBuffer.moveReaderIndex(to: readerIndex) }
+        try self.encryptPacket(&outboundBuffer, sequenceNumber: sequenceNumber)
+    }
 
-        outboundBuffer.moveWriterIndex(forwardBy: packetLengthLength + packetPaddingLength)
+    func encryptPacket(_ destination: inout ByteBuffer, sequenceNumber: UInt32) throws {
+        let packetLengthIndex = destination.readerIndex
+        let encryptedBufferSize = destination.readableBytes
 
-        let payloadBytes = outboundBuffer.writeEncryptablePayload(packet)
-
-        var encryptedBufferSize = payloadBytes + packetPaddingLength + packetLengthLength
-        var necessaryPaddingBytes = Self.cipherBlockSize - (encryptedBufferSize % Self.cipherBlockSize)
-        if necessaryPaddingBytes < 4 {
-            necessaryPaddingBytes += Self.cipherBlockSize
-        }
-
-        // We now want to write that many padding bytes to the end of the buffer. These are supposed to be
-        // random bytes. We're going to get those from the system random number generator.
-        encryptedBufferSize += outboundBuffer.writeSSHPaddingBytes(count: necessaryPaddingBytes)
-        precondition(encryptedBufferSize % Self.cipherBlockSize == 0, "Incorrectly counted buffer size; got \(encryptedBufferSize)")
-
-        // We now know the length: it's going to be "encrypted buffer size". The length does not include the tag, so don't add it.
-        // Let's write that in. We also need to write the number of padding bytes in.
-        outboundBuffer.setInteger(UInt32(encryptedBufferSize - packetLengthLength), at: packetLengthIndex)
-        outboundBuffer.setInteger(UInt8(necessaryPaddingBytes), at: packetPaddingIndex)
-        let plaintextView = outboundBuffer.viewBytes(at: packetLengthIndex, length: encryptedBufferSize)!
-        let ciphertext = InsecureEncryptionAlgorithm.encrypt(key: self.outboundEncryptionKey, plaintext: ByteBuffer(bytes: plaintextView))
+        let plaintextView = destination.viewBytes(at: packetLengthIndex, length: encryptedBufferSize)!
+        let ciphertext = InsecureEncryptionAlgorithm.encrypt(
+            key: self.outboundEncryptionKey,
+            plaintext: ByteBuffer(bytes: plaintextView)
+        )
         assert(ciphertext.readableBytes == encryptedBufferSize)
 
         var hmac = HMAC<SHA256>.init(key: self.outboundMACKey)
         hmac.update(data: plaintextView)
 
         // We now want to overwrite the portion of the bytebuffer that contains the plaintext with the ciphertext, and then append the tag.
-        outboundBuffer.setBytes(ciphertext.readableBytesView, at: packetLengthIndex)
-        let tagLength = outboundBuffer.writeBytes(hmac.finalize())
-        precondition(tagLength == self.macBytes, "Unexpected short tag")
+        destination.setBytes(ciphertext.readableBytesView, at: packetLengthIndex)
+        let tagLength = destination.writeBytes(hmac.finalize())
+        precondition(tagLength == Self.tagLength, "Unexpected short tag")
+    }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+final class OversizedMACTestTransportProtection: TestTransportProtection {
+    override var macBytes: Int {
+        65
+    }
+}
+
+/// Reports successive values of ``macBytesSequence`` from `macBytes`, repeating the last one. The key exchange reads
+/// `macBytes` once when it creates the scheme, and the packet parser once more when NEWKEYS arrives, so this lets a
+/// test change the value at either point. The tag actually written and verified is always ``tagLength`` bytes.
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+class MACLengthChangingTestTransportProtection: TestTransportProtection {
+    class var macBytesSequence: [Int] {
+        [Self.tagLength]
+    }
+
+    private var macBytesReads = 0
+
+    override var macBytes: Int {
+        let sequence = Self.macBytesSequence
+        defer { self.macBytesReads += 1 }
+        return sequence[min(self.macBytesReads, sequence.count - 1)]
+    }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+final class MACLengthChangesBeforeNewKeysTestTransportProtection: MACLengthChangingTestTransportProtection {
+    override class var macBytesSequence: [Int] {
+        [Self.tagLength, -1]
+    }
+}
+
+@available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+final class MACLengthChangesAfterNewKeysTestTransportProtection: MACLengthChangingTestTransportProtection {
+    override class var macBytesSequence: [Int] {
+        [Self.tagLength, Self.tagLength, -1]
     }
 }

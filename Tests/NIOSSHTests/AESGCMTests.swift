@@ -15,17 +15,20 @@
 import Crypto
 import NIOCore
 import NIOFoundationCompat
-@testable import NIOSSH
 import XCTest
+
+@testable import NIOSSH
 
 final class AESGCMTests: XCTestCase {
     private func generateKeys(keySize: SymmetricKeySize) -> NIOSSHSessionKeys {
-        NIOSSHSessionKeys(initialInboundIV: .init(randomBytes: 12),
-                          initialOutboundIV: .init(randomBytes: 12),
-                          inboundEncryptionKey: SymmetricKey(size: keySize),
-                          outboundEncryptionKey: SymmetricKey(size: keySize),
-                          inboundMACKey: SymmetricKey(size: .bits128),
-                          outboundMACKey: SymmetricKey(size: .bits128))
+        NIOSSHSessionKeys(
+            initialInboundIV: .init(randomBytes: 12),
+            initialOutboundIV: .init(randomBytes: 12),
+            inboundEncryptionKey: SymmetricKey(size: keySize),
+            outboundEncryptionKey: SymmetricKey(size: keySize),
+            inboundMACKey: SymmetricKey(size: .bits128),
+            outboundMACKey: SymmetricKey(size: .bits128)
+        )
     }
 
     private var buffer: ByteBuffer!
@@ -41,8 +44,14 @@ final class AESGCMTests: XCTestCase {
     func testSimpleAES128RoundTrip() throws {
         let initialKeys = self.generateKeys(keySize: .bits128)
 
-        let aes128Encryptor = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: initialKeys, mac: nil))
-        XCTAssertNoThrow(try aes128Encryptor.encryptPacket(NIOSSHEncryptablePayload(message: .newKeys), to: &self.buffer, sequenceNumber: 0))
+        let aes128Encryptor = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: initialKeys))
+
+        self.buffer.writeSSHPacket(
+            message: .newKeys,
+            lengthEncrypted: aes128Encryptor.lengthEncrypted,
+            blockSize: aes128Encryptor.cipherBlockSize
+        )
+        XCTAssertNoThrow(try aes128Encryptor.encryptPacket(&self.buffer, sequenceNumber: 0))
 
         // The newKeys message is very straightforward: a single byte. Because of that, we expect that we will need
         // 14 padding bytes: one byte for the padding length, then 14 more to get out to one block size. Thus, the total
@@ -52,14 +61,18 @@ final class AESGCMTests: XCTestCase {
         XCTAssertEqual(self.buffer.readableBytes, 36)
 
         // We should be able to decrypt this now.
-        let aes128Decryptor = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: initialKeys.inverted, mac: nil))
+        let aes128Decryptor = try assertNoThrowWithValue(
+            AES128GCMOpenSSHTransportProtection(initialKeys: initialKeys.inverted, mac: nil)
+        )
 
         var bufferCopy = self.buffer!
         XCTAssertNoThrow(try aes128Decryptor.decryptFirstBlock(&bufferCopy))
         XCTAssertEqual(bufferCopy, self.buffer)
 
         /// After decryption the plaintext should be a newKeys message.
-        var plaintext = try assertNoThrowWithValue(aes128Decryptor.decryptAndVerifyRemainingPacket(&bufferCopy, sequenceNumber: 0))
+        var plaintext = try assertNoThrowWithValue(
+            aes128Decryptor.decryptAndVerifyRemainingPacket(&bufferCopy, sequenceNumber: 0)
+        )
         XCTAssertEqual(bufferCopy.readableBytes, 0)
         XCTAssertNotEqual(plaintext, self.buffer)
         XCTAssertEqual(plaintext.readableBytes, 1)
@@ -76,8 +89,14 @@ final class AESGCMTests: XCTestCase {
     func testSimpleAES256RoundTrip() throws {
         let initialKeys = self.generateKeys(keySize: .bits256)
 
-        let aes256Encryptor = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: initialKeys, mac: nil))
-        XCTAssertNoThrow(try aes256Encryptor.encryptPacket(NIOSSHEncryptablePayload(message: .newKeys), to: &self.buffer, sequenceNumber: 0))
+        let aes256Encryptor = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: initialKeys))
+
+        self.buffer.writeSSHPacket(
+            message: .newKeys,
+            lengthEncrypted: aes256Encryptor.lengthEncrypted,
+            blockSize: aes256Encryptor.cipherBlockSize
+        )
+        XCTAssertNoThrow(try aes256Encryptor.encryptPacket(&self.buffer, sequenceNumber: 0))
 
         // The newKeys message is very straightforward: a single byte. Because of that, we expect that we will need
         // 14 padding bytes: one byte for the padding length, then 14 more to get out to one block size. Thus, the total
@@ -87,14 +106,18 @@ final class AESGCMTests: XCTestCase {
         XCTAssertEqual(self.buffer.readableBytes, 36)
 
         // We should be able to decrypt this now.
-        let aes256Decryptor = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: initialKeys.inverted, mac: nil))
+        let aes256Decryptor = try assertNoThrowWithValue(
+            AES256GCMOpenSSHTransportProtection(initialKeys: initialKeys.inverted, mac: nil)
+        )
 
         var bufferCopy = self.buffer!
         XCTAssertNoThrow(try aes256Decryptor.decryptFirstBlock(&bufferCopy))
         XCTAssertEqual(bufferCopy, self.buffer)
 
         /// After decryption the plaintext should be a newKeys message.
-        var plaintext = try assertNoThrowWithValue(aes256Decryptor.decryptAndVerifyRemainingPacket(&bufferCopy, sequenceNumber: 0))
+        var plaintext = try assertNoThrowWithValue(
+            aes256Decryptor.decryptAndVerifyRemainingPacket(&bufferCopy, sequenceNumber: 0)
+        )
         XCTAssertEqual(bufferCopy.readableBytes, 0)
         XCTAssertNotEqual(plaintext, self.buffer)
         XCTAssertEqual(plaintext.readableBytes, 1)
@@ -144,8 +167,12 @@ final class AESGCMTests: XCTestCase {
         let initial128BitKeys = self.generateKeys(keySize: .bits128)
         let initial256BitKeys = self.generateKeys(keySize: .bits256)
 
-        let aes128 = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: initial128BitKeys, mac: nil))
-        let aes256 = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: initial256BitKeys, mac: nil))
+        let aes128 = try assertNoThrowWithValue(
+            AES128GCMOpenSSHTransportProtection(initialKeys: initial128BitKeys, mac: nil)
+        )
+        let aes256 = try assertNoThrowWithValue(
+            AES256GCMOpenSSHTransportProtection(initialKeys: initial256BitKeys, mac: nil)
+        )
 
         // We want to check that each key is rejected separately.
         var updatedKeys = initial128BitKeys
@@ -233,8 +260,12 @@ final class AESGCMTests: XCTestCase {
         let initial128BitKeys = self.generateKeys(keySize: .bits128)
         let initial256BitKeys = self.generateKeys(keySize: .bits256)
 
-        let aes128 = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: initial128BitKeys, mac: nil))
-        let aes256 = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: initial256BitKeys, mac: nil))
+        let aes128 = try assertNoThrowWithValue(
+            AES128GCMOpenSSHTransportProtection(initialKeys: initial128BitKeys, mac: nil)
+        )
+        let aes256 = try assertNoThrowWithValue(
+            AES256GCMOpenSSHTransportProtection(initialKeys: initial256BitKeys, mac: nil)
+        )
 
         // We want to check that each nonce is rejected separately.
         var updatedKeys = initial128BitKeys
@@ -291,9 +322,11 @@ final class AESGCMTests: XCTestCase {
         // or if it is not 4 bytes larger than a multiple of 16 (the block size and the tag size).
         // To verify this, we check all sizes smaller than 36 bytes, and then the non-block sizes
         // up to the next multiple of the block size (52 bytes).
-        let invalidSizes = Array(0 ..< 36) + Array(37 ..< 52)
+        let invalidSizes = Array(0..<36) + Array(37..<52)
 
-        let aes128 = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: self.generateKeys(keySize: .bits128), mac: nil))
+        let aes128 = try assertNoThrowWithValue(
+            AES128GCMOpenSSHTransportProtection(initialKeys: self.generateKeys(keySize: .bits128), mac: nil)
+        )
         var buffer = ByteBufferAllocator().buffer(capacity: 52)
 
         for ciphertextSize in invalidSizes {
@@ -311,9 +344,11 @@ final class AESGCMTests: XCTestCase {
         // or if it is not 4 bytes larger than a multiple of 16 (the block size and the tag size).
         // To verify this, we check all sizes smaller than 36 bytes, and then the non-block sizes
         // up to the next multiple of the block size (52 bytes).
-        let invalidSizes = Array(0 ..< 36) + Array(37 ..< 52)
+        let invalidSizes = Array(0..<36) + Array(37..<52)
 
-        let aes256 = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: self.generateKeys(keySize: .bits256), mac: nil))
+        let aes256 = try assertNoThrowWithValue(
+            AES256GCMOpenSSHTransportProtection(initialKeys: self.generateKeys(keySize: .bits256), mac: nil)
+        )
         var buffer = ByteBufferAllocator().buffer(capacity: 52)
 
         for ciphertextSize in invalidSizes {
@@ -332,16 +367,20 @@ final class AESGCMTests: XCTestCase {
         // For the zero-data packet, we will have 15 bytes of padding (plus the padding length), and we're going
         // to claim to have 16 bytes.
         var buffer = ByteBufferAllocator().buffer(capacity: 1024)
-        buffer.writeInteger(UInt32(36)) // We need the length bytes in order to authenticate them.
+        buffer.writeInteger(UInt32(36))  // We need the length bytes in order to authenticate them.
         buffer.writeInteger(UInt8(16))
         buffer.writeRepeatingByte(0, count: 15)
 
         // We now need to turn this into an SSH packet. This is sadly just reproducing the encryption logic.
         let keys = self.generateKeys(keySize: .bits128)
-        let box = try assertNoThrowWithValue(AES.GCM.seal(buffer.viewBytes(at: 4, length: 16)!,
-                                                          using: keys.inboundEncryptionKey,
-                                                          nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
-                                                          authenticating: buffer.viewBytes(at: 0, length: 4)!))
+        let box = try assertNoThrowWithValue(
+            AES.GCM.seal(
+                buffer.viewBytes(at: 4, length: 16)!,
+                using: keys.inboundEncryptionKey,
+                nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
+                authenticating: buffer.viewBytes(at: 0, length: 4)!
+            )
+        )
         let writtenBytes = buffer.setBytes(box.ciphertext, at: 4)
         XCTAssertEqual(writtenBytes, 16)
 
@@ -349,7 +388,7 @@ final class AESGCMTests: XCTestCase {
         XCTAssertEqual(buffer.readableBytes, 36)
 
         // We can now attempt to decrypt this packet.
-        let aes128 = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: keys, mac: nil))
+        let aes128 = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: keys))
         XCTAssertThrowsError(try aes128.decryptAndVerifyRemainingPacket(&buffer, sequenceNumber: 0)) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .excessPadding)
         }
@@ -361,16 +400,20 @@ final class AESGCMTests: XCTestCase {
         // For the zero-data packet, we will have 15 bytes of padding (plus the padding length), and we're going
         // to claim to have 16 bytes.
         var buffer = ByteBufferAllocator().buffer(capacity: 1024)
-        buffer.writeInteger(UInt32(36)) // We need the length bytes in order to authenticate them.
+        buffer.writeInteger(UInt32(36))  // We need the length bytes in order to authenticate them.
         buffer.writeInteger(UInt8(16))
         buffer.writeRepeatingByte(0, count: 15)
 
         // We now need to turn this into an SSH packet. This is sadly just reproducing the encryption logic.
         let keys = self.generateKeys(keySize: .bits256)
-        let box = try assertNoThrowWithValue(AES.GCM.seal(buffer.viewBytes(at: 4, length: 16)!,
-                                                          using: keys.inboundEncryptionKey,
-                                                          nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
-                                                          authenticating: buffer.viewBytes(at: 0, length: 4)!))
+        let box = try assertNoThrowWithValue(
+            AES.GCM.seal(
+                buffer.viewBytes(at: 4, length: 16)!,
+                using: keys.inboundEncryptionKey,
+                nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
+                authenticating: buffer.viewBytes(at: 0, length: 4)!
+            )
+        )
         let writtenBytes = buffer.setBytes(box.ciphertext, at: 4)
         XCTAssertEqual(writtenBytes, 16)
 
@@ -378,7 +421,7 @@ final class AESGCMTests: XCTestCase {
         XCTAssertEqual(buffer.readableBytes, 36)
 
         // We can now attempt to decrypt this packet.
-        let aes256 = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: keys, mac: nil))
+        let aes256 = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: keys))
         XCTAssertThrowsError(try aes256.decryptAndVerifyRemainingPacket(&buffer, sequenceNumber: 0)) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .excessPadding)
         }
@@ -390,16 +433,20 @@ final class AESGCMTests: XCTestCase {
         // are going to have 12 bytes of data, a 1 byte padding length field, and 3 bytes of padding. This is one
         // block size, which is acceptable.
         var buffer = ByteBufferAllocator().buffer(capacity: 1024)
-        buffer.writeInteger(UInt32(36)) // We need the length bytes in order to authenticate them.
+        buffer.writeInteger(UInt32(36))  // We need the length bytes in order to authenticate them.
         buffer.writeInteger(UInt8(3))
         buffer.writeRepeatingByte(0, count: 15)
 
         // We now need to turn this into an SSH packet. This is sadly just reproducing the encryption logic.
         let keys = self.generateKeys(keySize: .bits128)
-        let box = try assertNoThrowWithValue(AES.GCM.seal(buffer.viewBytes(at: 4, length: 16)!,
-                                                          using: keys.inboundEncryptionKey,
-                                                          nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
-                                                          authenticating: buffer.viewBytes(at: 0, length: 4)!))
+        let box = try assertNoThrowWithValue(
+            AES.GCM.seal(
+                buffer.viewBytes(at: 4, length: 16)!,
+                using: keys.inboundEncryptionKey,
+                nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
+                authenticating: buffer.viewBytes(at: 0, length: 4)!
+            )
+        )
         let writtenBytes = buffer.setBytes(box.ciphertext, at: 4)
         XCTAssertEqual(writtenBytes, 16)
 
@@ -407,7 +454,7 @@ final class AESGCMTests: XCTestCase {
         XCTAssertEqual(buffer.readableBytes, 36)
 
         // We can now attempt to decrypt this packet.
-        let aes128 = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: keys, mac: nil))
+        let aes128 = try assertNoThrowWithValue(AES128GCMOpenSSHTransportProtection(initialKeys: keys))
         XCTAssertThrowsError(try aes128.decryptAndVerifyRemainingPacket(&buffer, sequenceNumber: 0)) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .insufficientPadding)
         }
@@ -419,16 +466,20 @@ final class AESGCMTests: XCTestCase {
         // are going to have 12 bytes of data, a 1 byte padding length field, and 3 bytes of padding. This is one
         // block size, which is acceptable.
         var buffer = ByteBufferAllocator().buffer(capacity: 1024)
-        buffer.writeInteger(UInt32(36)) // We need the length bytes in order to authenticate them.
+        buffer.writeInteger(UInt32(36))  // We need the length bytes in order to authenticate them.
         buffer.writeInteger(UInt8(3))
         buffer.writeRepeatingByte(0, count: 15)
 
         // We now need to turn this into an SSH packet. This is sadly just reproducing the encryption logic.
         let keys = self.generateKeys(keySize: .bits256)
-        let box = try assertNoThrowWithValue(AES.GCM.seal(buffer.viewBytes(at: 4, length: 16)!,
-                                                          using: keys.inboundEncryptionKey,
-                                                          nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
-                                                          authenticating: buffer.viewBytes(at: 0, length: 4)!))
+        let box = try assertNoThrowWithValue(
+            AES.GCM.seal(
+                buffer.viewBytes(at: 4, length: 16)!,
+                using: keys.inboundEncryptionKey,
+                nonce: try AES.GCM.Nonce(data: keys.initialInboundIV),
+                authenticating: buffer.viewBytes(at: 0, length: 4)!
+            )
+        )
         let writtenBytes = buffer.setBytes(box.ciphertext, at: 4)
         XCTAssertEqual(writtenBytes, 16)
 
@@ -436,7 +487,7 @@ final class AESGCMTests: XCTestCase {
         XCTAssertEqual(buffer.readableBytes, 36)
 
         // We can now attempt to decrypt this packet.
-        let aes256 = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: keys, mac: nil))
+        let aes256 = try assertNoThrowWithValue(AES256GCMOpenSSHTransportProtection(initialKeys: keys))
         XCTAssertThrowsError(try aes256.decryptAndVerifyRemainingPacket(&buffer, sequenceNumber: 0)) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .insufficientPadding)
         }
@@ -473,17 +524,19 @@ final class AESGCMTests: XCTestCase {
 extension Array where Element == UInt8 {
     init(randomBytes: Int) {
         var rng = CSPRNG()
-        self = (0 ..< randomBytes).map { _ in rng.next() }
+        self = (0..<randomBytes).map { _ in rng.next() }
     }
 }
 
 extension NIOSSHSessionKeys {
     var inverted: NIOSSHSessionKeys {
-        NIOSSHSessionKeys(initialInboundIV: self.initialOutboundIV,
-                          initialOutboundIV: self.initialInboundIV,
-                          inboundEncryptionKey: self.outboundEncryptionKey,
-                          outboundEncryptionKey: self.inboundEncryptionKey,
-                          inboundMACKey: self.outboundMACKey,
-                          outboundMACKey: self.inboundMACKey)
+        NIOSSHSessionKeys(
+            initialInboundIV: self.initialOutboundIV,
+            initialOutboundIV: self.initialInboundIV,
+            inboundEncryptionKey: self.outboundEncryptionKey,
+            outboundEncryptionKey: self.inboundEncryptionKey,
+            inboundMACKey: self.outboundMACKey,
+            outboundMACKey: self.inboundMACKey
+        )
     }
 }

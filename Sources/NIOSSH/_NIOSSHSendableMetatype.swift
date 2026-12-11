@@ -2,7 +2,7 @@
 //
 // This source file is part of the SwiftNIO open source project
 //
-// Copyright (c) 2020 Apple Inc. and the SwiftNIO project authors
+// Copyright (c) 2019-2020 Apple Inc. and the SwiftNIO project authors
 // Licensed under Apache License v2.0
 //
 // See LICENSE.txt for license information
@@ -11,4 +11,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //===----------------------------------------------------------------------===//
-fatalError("Please use --enable-test-discovery to run the tests instead")
+
+#if compiler(>=6.2)
+public typealias _NIOSSHSendableMetatype = SendableMetatype
+#else
+public typealias _NIOSSHSendableMetatype = Any
+#endif

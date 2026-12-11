@@ -2,7 +2,9 @@
 
 This project contains SSH support using SwiftNIO.
 
-## What is SwiftNIO SSH?
+## Overview
+
+### What is SwiftNIO SSH?
 
 SwiftNIO SSH is a programmatic implementation of SSH: that is, it is a collection of APIs that allow programmers to implement SSH-speaking endpoints. Critically, this means it is more like libssh2 than openssh. SwiftNIO SSH does not ship production-ready SSH clients and servers, but instead provides the building blocks for building this kind of client and server.
 
@@ -10,19 +12,28 @@ There are a number of reasons to provide a programmatic SSH implementation. One 
 
 Another good reason to provide programmatic SSH is that it is not uncommon for services to need to interact with other services in a way that involves running commands. While `Process` solves this for the local use-case, sometimes the commands that need to be invoked are remote. While `Process` could launch an `ssh` client as a sub-process in order to run this invocation, it can be substantially more straightforward to simply invoke SSH directly. This is [`libssh2`](https://www.libssh2.org)'s target use-case. SwiftNIO SSH provides the equivalent of the networking and cryptographic layer of libssh2, allowing motivated users to drive SSH sessions directly from within Swift services.
 
-SwiftNIO SSH requires Swift 5.4 and newer. 0.3.x supports Swift 5.2 and 5.3, 0.2.x supports Swift 5.1.
+The most recent versions of SwiftNIO SSH support Swift 5.7 and newer. The minimum Swift version supported by SwiftNIO SSH releases are detailed below:
 
-## What does SwiftNIO SSH support?
+SwiftNIO SSH      | Minimum Swift Version
+------------------|----------------------
+`0.0.0 ..< 0.3.0` | 5.1
+`0.3.0 ..< 0.4.0` | 5.2
+`0.4.0 ..< 0.5.0` | 5.4
+`0.5.0 ..< 0.6.2` | 5.5.2
+`0.6.2 ..< 0.9.0` | 5.6
+`0.9.0 ...`       | 5.8
+
+### What does SwiftNIO SSH support?
 
 SwiftNIO SSH supports SSHv2 with the following feature set:
 
 - All session channel features, including shell and exec channel requests
 - Direct and reverse TCP port forwarding
 - Modern cryptographic primitives only: Ed25519 and ECDSA over the major NIST curves (P256, P384, P521) for asymmetric cryptography, AES-GCM for symmetric cryptography, x25519 for key exchange
-- Password and public key user authentication (including SSH certificate support)
+- Password and public key user authentication
 - Supports all platforms supported by SwiftNIO and Swift Crypto
 
-## How do I use SwiftNIO SSH?
+### How do I use SwiftNIO SSH?
 
 SwiftNIO SSH provides a SwiftNIO `ChannelHandler`, `NIOSSHHandler`. This handler implements the bulk of the SSH protocol directly. Users are not expected to generate SSH messages directly: instead, they interact with the ``NIOSSHHandler`` through child channels and delegates.
 
@@ -76,7 +87,7 @@ An SSH channel is invoked with a channel type. NIOSSH supports three: `session`,
 
 An SSH channel operates on a single data type: ``SSHChannelData``. This structure encapsulates the fact that SSH supports both regular and "extended" channel data. The regular channel data (``SSHChannelData/DataType/channel``) is used for the vast majority of core data. In ``SSHChannelType/session`` channels the ``SSHChannelData/DataType/channel`` data type is used for standard input and standard output: the ``SSHChannelData/DataType/stdErr`` data type is used for standard error (naturally). In TCP forwarding channels, the ``SSHChannelData/DataType/channel`` data type is the only kind used, and represents the forwarded data.
 
-### Channel Events
+#### Channel Events
 
 A ``SSHChannelType/session`` channel represents an invocation of a command. Exactly how the channel operates is communicated in a number of inbound user events. The following events are important:
 
@@ -98,7 +109,7 @@ Each of these events also has a `wantReply` field. This indicates whether the re
 - ``ChannelSuccessEvent``, to communicate success.
 - ``ChannelFailureEvent``, to communicate failure.
 
-### Half Closure
+#### Half Closure
 
 The SSH network protocol pervasively uses half-closure in the child channels. NIO `Channel`s typically have half-closure support disabled by default, and SwiftNIO SSH respects this default in its child channels as well. However, if you leave this setting at its default value the SSH child channels will behave extremely unexpectedly. For this reason, it is strongly recommended that all child channels have half closure support enabled:
 
@@ -108,7 +119,7 @@ channel.setOption(ChannelOptions.allowRemoteHalfClosure, true)
 
 This then uses standard NIO half-closure support. The remote peer sending EOF will be communicated with an inbound user event, `ChannelEvent.inputClosed`. To send EOF yourself, call `close(mode: .output)`.
 
-### User Authentication
+#### User Authentication
 
 User authentication is a vital part of SSH. To manage it, SwiftNIO SSH uses a pair of delegate protocols: ``NIOSSHClientUserAuthenticationDelegate`` and ``NIOSSHServerUserAuthenticationDelegate``. Clients and servers should provide implementations of these delegate protocols to manage user authentication.
 
@@ -131,7 +142,7 @@ Direct port forwarding is port forwarding from client to server. In this mode tr
 
 These channels can be directly opened by clients by using the ``SSHChannelType/directTCPIP(_:)`` channel type.
 
-### Remote Port Forwarding and Global Requests
+#### Remote Port Forwarding and Global Requests
 
 Remote port forwarding is a less-common situation where the client asks the server to listen on a specific address and port, and to forward all inbound connections to the client. As the client needs to request this behaviour, it does so using global requests.
 

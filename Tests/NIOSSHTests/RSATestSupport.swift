@@ -15,6 +15,7 @@
 import Crypto
 import Foundation
 import NIOCore
+
 @testable import NIOSSH
 
 enum TestRSAAlgorithms {
@@ -292,8 +293,8 @@ struct TestRSALegacySignature: NIOSSHSignatureProtocol {
     }
 }
 
-private extension ByteBuffer {
-    var unsignedMPIntBytes: Data {
+extension ByteBuffer {
+    fileprivate var unsignedMPIntBytes: Data {
         var bytes = Array(self.readableBytesView)
         while bytes.count > 1 && bytes.first == 0 {
             bytes.removeFirst()

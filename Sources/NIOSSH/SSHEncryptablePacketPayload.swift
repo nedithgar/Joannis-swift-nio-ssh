@@ -21,17 +21,17 @@ import NIOCore
 /// exposing too many of the internals of swift-nio-ssh to these types.
 ///
 /// This type is entirely opaque to the user: all it can do is be serialized.
-public struct NIOSSHEncryptablePayload {
-    fileprivate var message: SSHMessage
+public struct NIOSSHEncryptablePayload: Sendable {
+    internal var message: SSHMessage
 
     internal init(message: SSHMessage) {
         self.message = message
     }
 }
 
-public extension ByteBuffer {
+extension ByteBuffer {
     /// Write an encryptable payload to this `ByteBuffer`.
-    mutating func writeEncryptablePayload(_ payload: NIOSSHEncryptablePayload) -> Int {
+    public mutating func writeEncryptablePayload(_ payload: NIOSSHEncryptablePayload) -> Int {
         self.writeSSHMessage(payload.message)
     }
 }
