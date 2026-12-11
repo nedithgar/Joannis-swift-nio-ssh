@@ -12,9 +12,15 @@
 //
 //===----------------------------------------------------------------------===//
 
-import Crypto
+@preconcurrency import Crypto
 import Foundation
 import NIOCore
+
+#if canImport(FoundationEssentials)
+import FoundationEssentials
+#else
+import Foundation
+#endif
 
 /// An SSH private key.
 ///
@@ -23,7 +29,7 @@ import NIOCore
 /// this key to sign data in order to validate their identity as part of user auth.
 ///
 /// Users cannot do much with this key other than construct it, but NIO uses it internally.
-public struct NIOSSHPrivateKey {
+public struct NIOSSHPrivateKey: Sendable {
     /// The actual key structure used to perform the key operations.
     internal var backingKey: BackingKey
 
@@ -178,9 +184,9 @@ extension NIOSSHPrivateKey {
     }
 }
 
-public extension NIOSSHPrivateKey {
+extension NIOSSHPrivateKey {
     /// Obtains the public key for a corresponding private key.
-    var publicKey: NIOSSHPublicKey {
+    public var publicKey: NIOSSHPublicKey {
         switch self.backingKey {
         case .ed25519(let privateKey):
             return NIOSSHPublicKey(backingKey: .ed25519(privateKey.publicKey))

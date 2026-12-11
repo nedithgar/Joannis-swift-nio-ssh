@@ -19,7 +19,9 @@ protocol AcceptsKeyExchangeMessages {
 }
 
 extension AcceptsKeyExchangeMessages {
-    mutating func receiveKeyExchangeMessage(_ message: SSHMessage.KeyExchangeMessage) throws -> SSHConnectionStateMachine.StateMachineInboundProcessResult {
+    mutating func receiveKeyExchangeMessage(
+        _ message: SSHMessage.KeyExchangeMessage
+    ) throws -> SSHConnectionStateMachine.StateMachineInboundProcessResult {
         let message = try self.keyExchangeStateMachine.handle(keyExchange: message)
 
         if let message = message {
@@ -29,7 +31,9 @@ extension AcceptsKeyExchangeMessages {
         }
     }
 
-    mutating func receiveKeyExchangeInitMessage(_ message: SSHMessage.KeyExchangeECDHInitMessage) throws -> SSHConnectionStateMachine.StateMachineInboundProcessResult {
+    mutating func receiveKeyExchangeInitMessage(
+        _ message: SSHMessage.KeyExchangeECDHInitMessage
+    ) throws -> SSHConnectionStateMachine.StateMachineInboundProcessResult {
         let message = try self.keyExchangeStateMachine.handle(keyExchangeInit: message.publicKey)
 
         if let message = message {
@@ -39,7 +43,9 @@ extension AcceptsKeyExchangeMessages {
         }
     }
 
-    mutating func receiveKeyExchangeReplyMessage(_ message: SSHMessage.KeyExchangeECDHReplyMessage) throws -> SSHConnectionStateMachine.StateMachineInboundProcessResult {
+    mutating func receiveKeyExchangeReplyMessage(
+        _ message: SSHMessage.KeyExchangeECDHReplyMessage
+    ) throws -> SSHConnectionStateMachine.StateMachineInboundProcessResult {
         let message = try self.keyExchangeStateMachine.handle(keyExchangeReply: message)
         return .possibleFutureMessage(message)
     }
@@ -47,6 +53,6 @@ extension AcceptsKeyExchangeMessages {
     mutating func receiveNewKeysMessage() throws {
         // Received a new keys message. Apply the encryption keys to the parser.
         let result = try self.keyExchangeStateMachine.handleNewKeys()
-        self.parser.addEncryption(result)
+        try self.parser.addEncryption(result)
     }
 }

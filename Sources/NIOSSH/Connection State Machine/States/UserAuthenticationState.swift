@@ -54,6 +54,10 @@ extension SSHConnectionStateMachine {
             self.sessionIdentifier = state.sessionIdentifier
             self.connectionAttributes = state.connectionAttributes
         }
+
+        mutating func bufferInboundData(_ data: inout ByteBuffer) {
+            self.parser.append(bytes: &data)
+        }
     }
 }
 

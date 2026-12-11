@@ -23,31 +23,70 @@ public struct SSHClientConfiguration {
     /// The global request delegate to be used with this client.
     public var globalRequestDelegate: GlobalRequestDelegate
 
-    /// The enabled TransportProtectionSchemes
-    public var transportProtectionSchemes: [NIOSSHTransportProtection.Type] = SSHConnectionStateMachine.bundledTransportProtectionSchemes
+    /// Supported data encryption algorithms
+    public var transportProtectionSchemes: [NIOSSHTransportProtection.Type]
 
-    /// The enabled KeyExchangeAlgorithms
-    public var keyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type] = SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations
+    /// The enabled key exchange algorithms, in preference order.
+    public var keyExchangeAlgorithms: [NIOSSHKeyExchangeAlgorithmProtocol.Type] = SSHKeyExchangeStateMachine
+        .bundledKeyExchangeImplementations
 
-    /// The maximum packet size that this NIOSSH client will accept
-    public var maximumPacketSize = SSHPacketParser.defaultMaximumPacketSize
-    
-    /// The trusted certificate authority public keys for host authentication.
-    /// When set, hosts presenting certificates signed by these CAs will be authenticated
-    /// if the certificate is valid and the principal matches the hostname.
+    /// Trusted certificate authorities for host authentication.
     public var trustedHostCAKeys: [NIOSSHPublicKey] = []
-    
-    /// The hostname that this client is connecting to.
-    /// This is used for validating host certificates when `trustedHostCAKeys` is configured.
-    /// If not set, host certificate validation will accept any hostname.
+
+    /// The hostname used to validate host certificate principals. If nil, any principal is accepted.
     public var hostname: String?
 
-    public init(userAuthDelegate: NIOSSHClientUserAuthenticationDelegate,
-                serverAuthDelegate: NIOSSHClientServerAuthenticationDelegate,
-                globalRequestDelegate: GlobalRequestDelegate? = nil)
-    {
+    /// The maximum size, in bytes, of a channel data payload this peer is willing to receive (the
+    /// "maximum packet size" of an SSH channel, RFC 4254 §5.1). It is advertised to the remote peer
+    /// when opening channels and bounds inbound encrypted packets. Defaults to `1 << 17` (128 KiB).
+    ///
+    /// The per-channel receive window we advertise is a fixed multiple of this value (64x), so raising
+    /// this value raises the window proportionally. The window is stored as an `Int32`, meaning
+    /// values above ~33 MiB (`Int32.max / 64`) saturate the window.
+    ///
+    /// - Precondition: Must be at least 32768 bytes, the uncompressed payload size
+    ///   RFC 4253 §6.1 requires every implementation to support.
+    /// - Precondition: Must be at most 2,147,482,555 bytes (just under 2 GiB). This leaves room
+    ///   within `Int32.max` for SSH framing, padding and MAC.
+    public var maximumPacketSize: Int = Constants.defaultMaximumChannelPacketSize {
+        didSet {
+            precondition(
+                self.maximumPacketSize >= Constants.minimumChannelPacketSize,
+                "maximumPacketSize must be at least \(Constants.minimumChannelPacketSize) bytes (RFC 4253 §6.1)"
+            )
+            precondition(
+                self.maximumPacketSize <= Constants.maximumChannelPacketSize,
+                "maximumPacketSize must be at most \(Constants.maximumChannelPacketSize) bytes"
+            )
+        }
+    }
+
+    public init(
+        userAuthDelegate: NIOSSHClientUserAuthenticationDelegate,
+        serverAuthDelegate: NIOSSHClientServerAuthenticationDelegate,
+        globalRequestDelegate: GlobalRequestDelegate? = nil
+    ) {
+        self.init(
+            userAuthDelegate: userAuthDelegate,
+            serverAuthDelegate: serverAuthDelegate,
+            globalRequestDelegate: globalRequestDelegate,
+            transportProtectionSchemes: Constants.bundledTransportProtectionSchemes
+        )
+    }
+
+    public init(
+        userAuthDelegate: NIOSSHClientUserAuthenticationDelegate,
+        serverAuthDelegate: NIOSSHClientServerAuthenticationDelegate,
+        globalRequestDelegate: GlobalRequestDelegate? = nil,
+        transportProtectionSchemes: [NIOSSHTransportProtection.Type]
+    ) {
         self.userAuthDelegate = userAuthDelegate
         self.serverAuthDelegate = serverAuthDelegate
         self.globalRequestDelegate = globalRequestDelegate ?? DefaultGlobalRequestDelegate()
+        self.transportProtectionSchemes = transportProtectionSchemes
     }
 }
+
+// The various delegates aren't required to be Sendable, so the config isn't sendable.
+@available(*, unavailable)
+extension SSHClientConfiguration: Sendable {}

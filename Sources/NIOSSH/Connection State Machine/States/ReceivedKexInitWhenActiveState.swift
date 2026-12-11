@@ -40,8 +40,20 @@ extension SSHConnectionStateMachine {
             self.parser = previous.parser
             self.remoteVersion = previous.remoteVersion
             self.sessionIdentifier = previous.sessionIdentifier
-            self.keyExchangeStateMachine = SSHKeyExchangeStateMachine(allocator: allocator, loop: loop, role: previous.role, remoteVersion: previous.remoteVersion, keyExchangeAlgorithms: self.role.keyExchangeAlgorithms, transportProtectionSchemes: self.role.transportProtectionSchemes, previousSessionIdentifier: self.sessionIdentifier)
+            self.keyExchangeStateMachine = SSHKeyExchangeStateMachine(
+                allocator: allocator,
+                loop: loop,
+                role: previous.role,
+                remoteVersion: previous.remoteVersion,
+                keyExchangeAlgorithms: self.role.keyExchangeAlgorithms,
+                transportProtectionSchemes: self.role.transportProtectionSchemes,
+                previousSessionIdentifier: self.sessionIdentifier
+            )
             self.connectionAttributes = previous.connectionAttributes
+        }
+
+        mutating func bufferInboundData(_ data: inout ByteBuffer) {
+            self.parser.append(bytes: &data)
         }
     }
 }

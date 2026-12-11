@@ -13,14 +13,14 @@
 //===----------------------------------------------------------------------===//
 
 import Foundation
-import NIO
+import NIOCore
 
 /// A signature is a mathematical scheme for verifying the authenticity of digital messages or documents.
 ///
 /// This protocol can be implemented by a type that represents such a signature to NIOSSH.
 ///
 /// - See: https://en.wikipedia.org/wiki/Digital_signature
-public protocol NIOSSHSignatureProtocol {
+public protocol NIOSSHSignatureProtocol: Sendable {
     /// An identifier that represents the type of signature used in an SSH packet.
     /// This identifier MUST be unique to the signature implementation.
     /// The returned value MUST NOT overlap with other signature implementations or a specifications that the signature does not implement.
@@ -40,13 +40,13 @@ public protocol NIOSSHSignatureProtocol {
     static func read(from buffer: inout ByteBuffer) throws -> Self
 }
 
-internal extension NIOSSHSignatureProtocol {
+extension NIOSSHSignatureProtocol {
     var signaturePrefix: String {
         Self.signaturePrefix
     }
 }
 
-public protocol NIOSSHPublicKeyProtocol {
+public protocol NIOSSHPublicKeyProtocol: Sendable {
     /// An identifier that represents the type of public key used in an SSH packet.
     /// This identifier MUST be unique to the public key implementation.
     /// The returned value MUST NOT overlap with other public key implementations or a specifications that the public key does not implement.
@@ -67,13 +67,13 @@ public protocol NIOSSHPublicKeyProtocol {
     static func read(from buffer: inout ByteBuffer) throws -> Self
 }
 
-internal extension NIOSSHPublicKeyProtocol {
+extension NIOSSHPublicKeyProtocol {
     var publicKeyPrefix: String {
         Self.publicKeyPrefix
     }
 }
 
-public protocol NIOSSHPrivateKeyProtocol {
+public protocol NIOSSHPrivateKeyProtocol: Sendable {
     /// An identifier that represents the type of private key used in an SSH packet.
     /// This identifier MUST be unique to the private key implementation.
     /// The returned value MUST NOT overlap with other private key implementations or a specifications that the private key does not implement.
@@ -103,18 +103,18 @@ public protocol NIOSSHPrivateKeyProtocol {
     func userAuthenticationSignature<D: DataProtocol>(for data: D) throws -> NIOSSHSignatureProtocol
 }
 
-internal extension NIOSSHPrivateKeyProtocol {
+extension NIOSSHPrivateKeyProtocol {
     var keyPrefix: String {
         Self.keyPrefix
     }
 }
 
-public extension NIOSSHPrivateKeyProtocol {
-    var userAuthenticationAlgorithmIdentifier: String {
+extension NIOSSHPrivateKeyProtocol {
+    public var userAuthenticationAlgorithmIdentifier: String {
         self.publicKey.publicKeyPrefix
     }
 
-    func userAuthenticationSignature<D: DataProtocol>(for data: D) throws -> NIOSSHSignatureProtocol {
+    public func userAuthenticationSignature<D: DataProtocol>(for data: D) throws -> NIOSSHSignatureProtocol {
         try self.signature(for: data)
     }
 }

@@ -15,8 +15,9 @@
 import Crypto
 import NIOCore
 import NIOEmbedded
-@testable import NIOSSH
 import XCTest
+
+@testable import NIOSSH
 
 final class SSHKeyExchangeStateMachineTests: XCTestCase {
     enum AssertionFailure: Error {
@@ -25,7 +26,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         case unexpectedMissingMessage
     }
 
-    private func assertGeneratesKeyExchangeMessage(_ messageFactory: @autoclosure () throws -> SSHMultiMessage?) throws -> SSHMessage.KeyExchangeMessage {
+    private func assertGeneratesKeyExchangeMessage(
+        _ messageFactory: @autoclosure () throws -> SSHMultiMessage?
+    ) throws -> SSHMessage.KeyExchangeMessage {
         guard let message = try assertNoThrowWithValue(messageFactory()) else {
             XCTFail("Unexpected missing message")
             throw AssertionFailure.unexpectedMissingMessage
@@ -53,7 +56,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
-    private func assertGeneratesECDHKeyExchangeInit(_ messageFactory: @autoclosure () throws -> SSHMultiMessage?) throws -> SSHMessage.KeyExchangeECDHInitMessage {
+    private func assertGeneratesECDHKeyExchangeInit(
+        _ messageFactory: @autoclosure () throws -> SSHMultiMessage?
+    ) throws -> SSHMessage.KeyExchangeECDHInitMessage {
         guard let message = try assertNoThrowWithValue(messageFactory()) else {
             XCTFail("Unexpected missing message")
             throw AssertionFailure.unexpectedMissingMessage
@@ -72,7 +77,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         return v
     }
 
-    private func assertGeneratesECDHKeyExchangeReplyAndNewKeys(_ messageFactory: @autoclosure () throws -> SSHMultiMessage?) throws -> SSHMessage.KeyExchangeECDHReplyMessage {
+    private func assertGeneratesECDHKeyExchangeReplyAndNewKeys(
+        _ messageFactory: @autoclosure () throws -> SSHMultiMessage?
+    ) throws -> SSHMessage.KeyExchangeECDHReplyMessage {
         guard let message = try assertNoThrowWithValue(messageFactory()) else {
             XCTFail("Unexpected missing message")
             throw AssertionFailure.unexpectedMissingMessage
@@ -113,7 +120,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
-    private func assertGeneratesNewKeysSynchronously(_ messageFactory: @autoclosure () throws -> EventLoopFuture<SSHMultiMessage?>) throws {
+    private func assertGeneratesNewKeysSynchronously(
+        _ messageFactory: @autoclosure () throws -> EventLoopFuture<SSHMultiMessage?>
+    ) throws {
         let future = try assertNoThrowWithValue(messageFactory())
 
         guard let message = try assertNoThrowWithValue(future.wait()) else {
@@ -132,9 +141,18 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
-    private func assertUnexpectedMessage<T>(file: StaticString = #filePath, line: UInt = #line, _ messageFactory: () throws -> T) {
+    private func assertUnexpectedMessage<T>(
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        _ messageFactory: () throws -> T
+    ) {
         XCTAssertThrowsError(try messageFactory(), file: file, line: line) { error in
-            XCTAssertEqual(error as? SSHKeyExchangeStateMachine.SSHKeyExchangeError, SSHKeyExchangeStateMachine.SSHKeyExchangeError.unexpectedMessage, file: file, line: line)
+            XCTAssertEqual(
+                error as? SSHKeyExchangeStateMachine.SSHKeyExchangeError,
+                SSHKeyExchangeStateMachine.SSHKeyExchangeError.unexpectedMessage,
+                file: file,
+                line: line
+            )
         }
     }
 
@@ -200,7 +218,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -222,37 +242,97 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         server.send(keyExchange: serverMessage)
         client.send(keyExchange: clientMessage)
 
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeReceiveKeyExchangeClient, stateMachine: &client)
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeReceiveKeyExchangeServer, stateMachine: &server)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeReceiveKeyExchangeClient,
+            stateMachine: &client
+        )
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeReceiveKeyExchangeServer,
+            stateMachine: &server
+        )
 
         // The server does not generate a response message, but the client does.
         try self.assertGeneratesNoMessage(server.handle(keyExchange: clientMessage))
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeReceiveKeyExchangeInitServer, stateMachine: &server)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeReceiveKeyExchangeInitServer,
+            stateMachine: &server
+        )
 
         let ecdhInit = try assertGeneratesECDHKeyExchangeInit(client.handle(keyExchange: serverMessage))
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeSendingKeyExchangeInitClient, stateMachine: &client)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeSendingKeyExchangeInitClient,
+            stateMachine: &client
+        )
         client.send(keyExchangeInit: ecdhInit)
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeReceiveKeyExchangeReplyClient, stateMachine: &client)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeReceiveKeyExchangeReplyClient,
+            stateMachine: &client
+        )
 
         // Now the server receives the ECDH init message and generates the reply, as well as the newKeys message.
         let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(server.handle(keyExchangeInit: ecdhInit))
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeSendingKeyExchangeReplyServer, stateMachine: &server)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeSendingKeyExchangeReplyServer,
+            stateMachine: &server
+        )
         XCTAssertNoThrow(try server.send(keyExchangeReply: ecdhReply))
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeSendingNewKeysServer, stateMachine: &server)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeSendingNewKeysServer,
+            stateMachine: &server
+        )
         let serverOutboundProtection = server.sendNewKeys()
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeReceiveNewKeysServer, stateMachine: &server)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeReceiveNewKeysServer,
+            stateMachine: &server
+        )
 
         // Now the client receives the reply, and generates a newKeys message.
         try self.assertGeneratesNewKeysSynchronously(client.handle(keyExchangeReply: ecdhReply))
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeSendingNewKeysClient, stateMachine: &client)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeSendingNewKeysClient,
+            stateMachine: &client
+        )
         let clientOutboundProtection = client.sendNewKeys()
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .beforeReceiveNewKeysClient, stateMachine: &client)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .beforeReceiveNewKeysClient,
+            stateMachine: &client
+        )
 
         // Both peers receive the newKeys messages.
         let clientInboundProtection = try assertNoThrowWithValue(client.handleNewKeys())
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .afterCompleteClient, stateMachine: &client)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .afterCompleteClient,
+            stateMachine: &client
+        )
         let serverInboundProtection = try assertNoThrowWithValue(server.handleNewKeys())
-        try handleUnexpectedMessageErasingValue(message, allowedStages: allowedStages, currentStage: .afterCompleteServer, stateMachine: &server)
+        try handleUnexpectedMessageErasingValue(
+            message,
+            allowedStages: allowedStages,
+            currentStage: .afterCompleteServer,
+            stateMachine: &server
+        )
 
         // Each peer has generated the exact same protection object for both directions.
         XCTAssertTrue(clientInboundProtection === clientOutboundProtection)
@@ -268,7 +348,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -320,14 +402,20 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         // as our code never actually guesses.
         let allocator = ByteBufferAllocator()
         let loop = EmbeddedEventLoop()
-        var server = SSHKeyExchangeStateMachine(allocator: allocator,
-                                                loop: loop,
-                                                role: .server(.init(hostKeys: [.init(ed25519Key: .init())],
-                                                                    userAuthDelegate: DenyAllServerAuthDelegate())),
-                                                remoteVersion: Constants.version,
-                                                keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
-                                                transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
-                                                previousSessionIdentifier: nil)
+        var server = SSHKeyExchangeStateMachine(
+            allocator: allocator,
+            loop: loop,
+            role: .server(
+                .init(
+                    hostKeys: [.init(ed25519Key: .init())],
+                    userAuthDelegate: DenyAllServerAuthDelegate()
+                )
+            ),
+            remoteVersion: Constants.version,
+            keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
+            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
+            previousSessionIdentifier: nil
+        )
 
         // Server generates a key exchange message.
         let serverMessage = server.createKeyExchangeMessage()
@@ -373,21 +461,39 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
             previousSessionIdentifier: nil
         )
         let serverMessage = server.createKeyExchangeMessage()
-        try self.assertSendingExtraMessageFails(message: SSHMessage.keyExchange(serverMessage), allowedStages: [.beforeReceiveKeyExchangeClient, .beforeReceiveKeyExchangeServer])
+        try self.assertSendingExtraMessageFails(
+            message: SSHMessage.keyExchange(serverMessage),
+            allowedStages: [.beforeReceiveKeyExchangeClient, .beforeReceiveKeyExchangeServer]
+        )
     }
 
     func testExtraECDHInitForbidden() throws {
-        try self.assertSendingExtraMessageFails(message: SSHMessage.keyExchangeInit(.init(publicKey: ByteBufferAllocator().buffer(capacity: 1024))), allowedStages: [.beforeReceiveKeyExchangeInitServer])
+        try self.assertSendingExtraMessageFails(
+            message: SSHMessage.keyExchangeInit(.init(publicKey: ByteBufferAllocator().buffer(capacity: 1024))),
+            allowedStages: [.beforeReceiveKeyExchangeInitServer]
+        )
     }
 
     func testExtraECDHReplyForbidden() throws {
         let privateKey = Curve25519.Signing.PrivateKey()
-        let message = SSHMessage.keyExchangeReply(.init(hostKey: .init(backingKey: .ed25519(privateKey.publicKey)), publicKey: ByteBufferAllocator().buffer(capacity: 1024), signature: .init(backingSignature: .ed25519(.byteBuffer(ByteBufferAllocator().buffer(capacity: 1024))))))
+        let message = SSHMessage.keyExchangeReply(
+            .init(
+                hostKey: .init(backingKey: .ed25519(privateKey.publicKey)),
+                publicKey: ByteBufferAllocator().buffer(capacity: 1024),
+                signature: .init(backingSignature: .ed25519(.byteBuffer(ByteBufferAllocator().buffer(capacity: 1024))))
+            )
+        )
         try self.assertSendingExtraMessageFails(message: message, allowedStages: .beforeReceiveKeyExchangeReplyClient)
     }
 
     func testExtraNewKeysMessageForbidden() throws {
-        try self.assertSendingExtraMessageFails(message: SSHMessage.newKeys, allowedStages: [.beforeSendingNewKeysClient, .beforeSendingNewKeysServer, .beforeReceiveNewKeysClient, .beforeReceiveNewKeysServer])
+        try self.assertSendingExtraMessageFails(
+            message: SSHMessage.newKeys,
+            allowedStages: [
+                .beforeSendingNewKeysClient, .beforeSendingNewKeysServer, .beforeReceiveNewKeysClient,
+                .beforeReceiveNewKeysServer,
+            ]
+        )
     }
 
     func testKeyExchangeRapidNewKeys() throws {
@@ -398,7 +504,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -466,7 +574,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -517,12 +627,14 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
     func testKeyExchangeMessageCookieValidation() throws {
         let loop = EmbeddedEventLoop()
         var cookies: [ByteBuffer] = []
-        for _ in 0 ..< 5 {
+        for _ in 0..<5 {
             let allocator = ByteBufferAllocator()
             let client = SSHKeyExchangeStateMachine(
                 allocator: allocator,
                 loop: loop,
-                role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+                role: .client(
+                    .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+                ),
                 remoteVersion: Constants.version,
                 keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
                 transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -549,7 +661,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -582,6 +696,66 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
+    // The scheme must be rejected before the key exchange changes state. If it had reached the keys-exchanged
+    // state, handleNewKeys() would succeed rather than report an unexpected message. NIOSSHHandler does not close
+    // the connection on error, so the state left behind matters.
+    @available(iOS 13.2, macOS 10.15, watchOS 6.1, tvOS 13.2, *)
+    func testTransportProtectionWithOversizedMACIsRejectedWhenKeysAreExchanged() throws {
+        // OversizedMACTestTransportProtection has the same wire name as TestTransportProtection, so either side can
+        // use it while the other uses a well-behaved scheme.
+        for oversizedOnClient in [true, false] {
+            let allocator = ByteBufferAllocator()
+            let loop = EmbeddedEventLoop()
+            let oversized: [NIOSSHTransportProtection.Type] = [OversizedMACTestTransportProtection.self]
+            let wellBehaved: [NIOSSHTransportProtection.Type] = [TestTransportProtection.self]
+
+            var client = SSHKeyExchangeStateMachine(
+                allocator: allocator,
+                loop: loop,
+                role: .client(
+                    .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+                ),
+                remoteVersion: Constants.version,
+                keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
+                transportProtectionSchemes: oversizedOnClient ? oversized : wellBehaved,
+                previousSessionIdentifier: nil
+            )
+            var server = SSHKeyExchangeStateMachine(
+                allocator: allocator,
+                loop: loop,
+                role: .server(
+                    .init(hostKeys: [.init(ed25519Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())
+                ),
+                remoteVersion: Constants.version,
+                keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
+                transportProtectionSchemes: oversizedOnClient ? wellBehaved : oversized,
+                previousSessionIdentifier: nil
+            )
+
+            let serverMessage = server.createKeyExchangeMessage()
+            let clientMessage = client.createKeyExchangeMessage()
+            server.send(keyExchange: serverMessage)
+            client.send(keyExchange: clientMessage)
+            try self.assertGeneratesNoMessage(server.handle(keyExchange: clientMessage))
+            let ecdhInit = try assertGeneratesECDHKeyExchangeInit(client.handle(keyExchange: serverMessage))
+            client.send(keyExchangeInit: ecdhInit)
+            let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(server.handle(keyExchangeInit: ecdhInit))
+
+            if oversizedOnClient {
+                XCTAssertNoThrow(try server.send(keyExchangeReply: ecdhReply))
+                XCTAssertThrowsError(try client.handle(keyExchangeReply: ecdhReply)) { error in
+                    XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure)
+                }
+                self.assertUnexpectedMessage { try client.handleNewKeys() }
+            } else {
+                XCTAssertThrowsError(try server.send(keyExchangeReply: ecdhReply)) { error in
+                    XCTAssertEqual((error as? NIOSSHError)?.type, .keyExchangeNegotiationFailure)
+                }
+                self.assertUnexpectedMessage { try server.handleNewKeys() }
+            }
+        }
+    }
+
     func testWeNegotiateTheClientsFirstPreference() throws {
         // Happy path key exchange test, but where the client would prefer AES128 and the server would prefer AES256.
         // We expect AES128, but the negotiation should be smooth.
@@ -591,10 +765,14 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
-            transportProtectionSchemes: [AES128GCMOpenSSHTransportProtection.self, AES256GCMOpenSSHTransportProtection.self],
+            transportProtectionSchemes: [
+                AES128GCMOpenSSHTransportProtection.self, AES256GCMOpenSSHTransportProtection.self,
+            ],
             previousSessionIdentifier: nil
         )
         var server = SSHKeyExchangeStateMachine(
@@ -603,7 +781,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
             role: .server(.init(hostKeys: [.init(ed25519Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
-            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self, AES128GCMOpenSSHTransportProtection.self],
+            transportProtectionSchemes: [
+                AES256GCMOpenSSHTransportProtection.self, AES128GCMOpenSSHTransportProtection.self,
+            ],
             previousSessionIdentifier: nil
         )
 
@@ -648,7 +828,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES128GCMOpenSSHTransportProtection.self],
@@ -705,7 +887,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES128GCMOpenSSHTransportProtection.self],
@@ -730,7 +914,8 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
             XCTFail("Client didn't generate messages")
             return
         }
-        guard let firstClientMessage = clientMessages.first, let secondClientMessage = clientMessages.dropFirst().first else {
+        guard let firstClientMessage = clientMessages.first, let secondClientMessage = clientMessages.dropFirst().first
+        else {
             XCTFail("Unexpected number of client messages: \(clientMessages)")
             return
         }
@@ -744,7 +929,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
 
         // From here on, the flow is the same as in the regular key exchange.
         // Now the server receives the ECDH init message and generates the reply, as well as the newKeys message.
-        let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(server.handle(keyExchangeInit: clientEcdhInitMessage))
+        let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(
+            server.handle(keyExchangeInit: clientEcdhInitMessage)
+        )
         XCTAssertNoThrow(try server.send(keyExchangeReply: ecdhReply))
         let serverOutboundProtection = server.sendNewKeys()
 
@@ -774,7 +961,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
 
         let serverKeyAlgorithms = keys.flatMap { $0.hostKeyAlgorithms }
         XCTAssertEqual(serverKeyAlgorithms.count, 2)
-        let clientKeyAlgorithms = SSHKeyExchangeStateMachine.supportedServerHostKeyAlgorithms.filter { serverKeyAlgorithms.contains($0) }
+        let clientKeyAlgorithms = SSHKeyExchangeStateMachine.supportedServerHostKeyAlgorithms.filter {
+            serverKeyAlgorithms.contains($0)
+        }
         XCTAssertEqual(clientKeyAlgorithms.count, 2)
 
         // We force these out of order so that there's no way they agree.
@@ -786,7 +975,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -848,7 +1039,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -857,7 +1050,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var server = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .server(.init(hostKeys: [NIOSSHPrivateKey(p256Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())),
+            role: .server(
+                .init(hostKeys: [NIOSSHPrivateKey(p256Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -910,7 +1105,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var client = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .client(.init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: RejectHostKeyDelegate())),
+            role: .client(
+                .init(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: RejectHostKeyDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -919,7 +1116,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         var server = SSHKeyExchangeStateMachine(
             allocator: allocator,
             loop: loop,
-            role: .server(.init(hostKeys: [NIOSSHPrivateKey(p256Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())),
+            role: .server(
+                .init(hostKeys: [NIOSSHPrivateKey(p256Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())
+            ),
             remoteVersion: Constants.version,
             keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
             transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
@@ -1013,7 +1212,7 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         let response = try assertNoThrowWithValue(client.handle(keyExchangeReply: ecdhReply))
 
         // This future has not completed yet.
-        var completed = false
+        let completed = NIOLoopBoundBox(false, eventLoop: response.eventLoop)
         response.whenComplete { result in
             switch result {
             case .success:
@@ -1021,9 +1220,9 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
             case .failure(let error):
                 XCTAssertEqual(error as? TestError, .bang)
             }
-            completed = true
+            completed.value = true
         }
-        XCTAssertFalse(completed)
+        XCTAssertFalse(completed.value)
 
         // The host key we gave the delegate matches the one we got.
         guard let (hostKey, promise) = hostKeyDelegate.data else {
@@ -1032,22 +1231,24 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
 
         XCTAssertEqual(hostKey, serverHostKey.publicKey)
-        XCTAssertFalse(completed)
+        XCTAssertFalse(completed.value)
 
         // Fail the promise.
         promise.fail(TestError.bang)
-        XCTAssertTrue(completed)
+        XCTAssertTrue(completed.value)
     }
 }
 
-private extension SSHKeyExchangeStateMachineTests {
+extension SSHKeyExchangeStateMachineTests {
     /// A simple function that passes a message to the state machine and erases the return value.
-    fileprivate func handleUnexpectedMessageErasingValue(_ message: SSHMessage,
-                                                         allowedStages: SSHKeyExchangeStateMachineTests.HandshakeStages,
-                                                         currentStage: SSHKeyExchangeStateMachineTests.HandshakeStages,
-                                                         stateMachine: inout SSHKeyExchangeStateMachine,
-                                                         file: StaticString = #filePath,
-                                                         line: UInt = #line) throws {
+    fileprivate func handleUnexpectedMessageErasingValue(
+        _ message: SSHMessage,
+        allowedStages: SSHKeyExchangeStateMachineTests.HandshakeStages,
+        currentStage: SSHKeyExchangeStateMachineTests.HandshakeStages,
+        stateMachine: inout SSHKeyExchangeStateMachine,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
         if allowedStages.contains(currentStage) {
             // If this stage is allowed, don't try to send the message. Assume it's covered in the mainline.
             return

@@ -15,34 +15,45 @@
 import Crypto
 import NIOCore
 import NIOEmbedded
-@testable import NIOSSH
 import XCTest
+
+@testable import NIOSSH
 
 private enum Fixtures {
     // P256 ECDSA key, generated using `ssh-keygen -m PEM -t ecdsa`
     static let privateKey = """
-    -----BEGIN EC PRIVATE KEY-----
-    MHcCAQEEIJFqt5pH9xGvuoaI5kzisthTa0EXVgy+fC4bAtdwBR07oAoGCCqGSM49
-    AwEHoUQDQgAEyJP6dnY46GvyP65L9FgFxNdN+rNWy4PqIwCrwJWY6ss/sTSbMkdA
-    4D7gh+fWyft3EdRtcAsw3raU/G2S+N1iAA==
-    -----END EC PRIVATE KEY-----
-    """
+        -----BEGIN EC PRIVATE KEY-----
+        MHcCAQEEIJFqt5pH9xGvuoaI5kzisthTa0EXVgy+fC4bAtdwBR07oAoGCCqGSM49
+        AwEHoUQDQgAEyJP6dnY46GvyP65L9FgFxNdN+rNWy4PqIwCrwJWY6ss/sTSbMkdA
+        4D7gh+fWyft3EdRtcAsw3raU/G2S+N1iAA==
+        -----END EC PRIVATE KEY-----
+        """
 
     // Raw private key data, since `PrivateKey(pemRepresentation:)` is not available on every supported platform
-    static let privateKeyRaw = Data([145, 106, 183, 154, 71, 247, 17, 175, 186, 134, 136, 230, 76, 226, 178, 216, 83, 107, 65, 23, 86, 12, 190, 124, 46, 27, 2, 215, 112, 5, 29, 59])
+    static let privateKeyRaw = Data([
+        145, 106, 183, 154, 71, 247, 17, 175, 186, 134, 136, 230, 76, 226, 178, 216, 83, 107, 65, 23, 86, 12, 190, 124,
+        46, 27, 2, 215, 112, 5, 29, 59,
+    ])
 
     // A P256 user key. id "User P256 key" serial 0 for foo,bar valid from 2020-06-03T17:50:15 to 2070-04-02T17:51:15
     // Generated using ssh-keygen -s ca-key -I "User P256 key" -n "foo,bar" -V "-1m:+2600w" user-p256
     static let certificateKey = """
-    ecdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb20AAAAgHmvoERZ+BRKhlCAKoPlVQLcHO5oNxyGeXHnmI0DLL/8AAAAIbmlzdHAyNTYAAABBBMiT+nZ2OOhr8j+uS/RYBcTXTfqzVsuD6iMAq8CVmOrLP7E0mzJHQOA+4Ifn1sn7dxHUbXALMN62lPxtkvjdYgAAAAAAAAAAAAAAAAEAAAANVXNlciBQMjU2IGtleQAAAA4AAAADZm9vAAAAA2JhcgAAAABgABLaAAAAAL26NxYAAAAAAAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1pdC1hZ2VudC1mb3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAAAAAAAApwZXJtaXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAiAAAABNlY2RzYS1zaGEyLW5pc3RwMzg0AAAACG5pc3RwMzg0AAAAYQR2JTEl2nF7dd6AS6TFxD9DkjMOaJHeXOxt4aIptTEf0x1DsjktgFUChKi2bPrXd2OsmAq6uUxlgzRmNnXyhV/fZy6iQqtpMUf/wj91IXq5GZ5+ruHluG4iy+8Tg6jTs5EAAACDAAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAABoAAAAMHIoH34qNeg6LDTiSUF13KvPImQljh1Se5cxtrZZ3bCBAK2DUZQsAitxc8Ju4jY2zQAAADBkQfjSYa5wr2y61D54kWSIDiqOjgEAnfjJkyglQcYU4P1ULCFXJ15tIg3GRBY4U/s= artemredkin@Artems-MacBook-Pro.local
-    """
+        ecdsa-sha2-nistp256-cert-v01@openssh.com AAAAKGVjZHNhLXNoYTItbmlzdHAyNTYtY2VydC12MDFAb3BlbnNzaC5jb20AAAAgHmvoERZ+BRKhlCAKoPlVQLcHO5oNxyGeXHnmI0DLL/8AAAAIbmlzdHAyNTYAAABBBMiT+nZ2OOhr8j+uS/RYBcTXTfqzVsuD6iMAq8CVmOrLP7E0mzJHQOA+4Ifn1sn7dxHUbXALMN62lPxtkvjdYgAAAAAAAAAAAAAAAAEAAAANVXNlciBQMjU2IGtleQAAAA4AAAADZm9vAAAAA2JhcgAAAABgABLaAAAAAL26NxYAAAAAAAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1pdC1hZ2VudC1mb3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAAAAAAAApwZXJtaXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAiAAAABNlY2RzYS1zaGEyLW5pc3RwMzg0AAAACG5pc3RwMzg0AAAAYQR2JTEl2nF7dd6AS6TFxD9DkjMOaJHeXOxt4aIptTEf0x1DsjktgFUChKi2bPrXd2OsmAq6uUxlgzRmNnXyhV/fZy6iQqtpMUf/wj91IXq5GZ5+ruHluG4iy+8Tg6jTs5EAAACDAAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAABoAAAAMHIoH34qNeg6LDTiSUF13KvPImQljh1Se5cxtrZZ3bCBAK2DUZQsAitxc8Ju4jY2zQAAADBkQfjSYa5wr2y61D54kWSIDiqOjgEAnfjJkyglQcYU4P1ULCFXJ15tIg3GRBY4U/s= artemredkin@Artems-MacBook-Pro.local
+        """
 }
 
 /// An authentication delegate that yields passwords forever.
 final class InfinitePasswordDelegate: NIOSSHClientUserAuthenticationDelegate {
     var username = "foo"
-    func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
-        let request = NIOSSHUserAuthenticationOffer(username: username, serviceName: "", offer: .password(.init(password: "bar")))
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
+        let request = NIOSSHUserAuthenticationOffer(
+            username: username,
+            serviceName: "",
+            offer: .password(.init(password: "bar"))
+        )
         nextChallengePromise.succeed(request)
     }
 }
@@ -50,8 +61,15 @@ final class InfinitePasswordDelegate: NIOSSHClientUserAuthenticationDelegate {
 final class InfinitePrivateKeyDelegate: NIOSSHClientUserAuthenticationDelegate {
     let key = NIOSSHPrivateKey(p256Key: .init())
 
-    func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
-        let request = NIOSSHUserAuthenticationOffer(username: "foo", serviceName: "", offer: .privateKey(.init(privateKey: self.key)))
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
+        let request = NIOSSHUserAuthenticationOffer(
+            username: "foo",
+            serviceName: "",
+            offer: .privateKey(.init(privateKey: self.key))
+        )
         nextChallengePromise.succeed(request)
     }
 }
@@ -61,12 +79,21 @@ final class InfiniteCertificateDelegate: NIOSSHClientUserAuthenticationDelegate 
     let certifiedKey: NIOSSHCertifiedPublicKey
 
     init() throws {
-        self.privateKey = try NIOSSHPrivateKey(p256Key: P256.Signing.PrivateKey(rawRepresentation: Fixtures.privateKeyRaw))
+        self.privateKey = try NIOSSHPrivateKey(
+            p256Key: P256.Signing.PrivateKey(rawRepresentation: Fixtures.privateKeyRaw)
+        )
         self.certifiedKey = try NIOSSHCertifiedPublicKey(NIOSSHPublicKey(openSSHPublicKey: Fixtures.certificateKey))!
     }
 
-    func nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods, nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>) {
-        let request = NIOSSHUserAuthenticationOffer(username: "foo", serviceName: "", offer: .privateKey(.init(privateKey: self.privateKey, certifiedKey: self.certifiedKey)))
+    func nextAuthenticationType(
+        availableMethods: NIOSSHAvailableUserAuthenticationMethods,
+        nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
+    ) {
+        let request = NIOSSHUserAuthenticationOffer(
+            username: "foo",
+            serviceName: "",
+            offer: .privateKey(.init(privateKey: self.privateKey, certifiedKey: self.certifiedKey))
+        )
         nextChallengePromise.succeed(request)
     }
 }
@@ -81,7 +108,10 @@ final class DenyThenAcceptDelegate: NIOSSHServerUserAuthenticationDelegate {
         self.messagesToDeny = messagesToDeny
     }
 
-    func requestReceived(request: NIOSSHUserAuthenticationRequest, responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>) {
+    func requestReceived(
+        request: NIOSSHUserAuthenticationRequest,
+        responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>
+    ) {
         let messages = self.messagesToDeny
         self.messagesToDeny -= 1
 
@@ -105,7 +135,7 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
         // We use a SHA256-sized session ID, not that it matters much.
         var buffer = ByteBufferAllocator().buffer(capacity: 32)
-        buffer.writeBytes(0 ..< 32)
+        buffer.writeBytes(0..<32)
         self.sessionID = buffer
     }
 
@@ -121,21 +151,33 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         XCTAssertEqual(request, expectedMessage)
     }
 
-    func serviceRequested(service: String, nextMessage expectedMessage: SSHMessage.ServiceAcceptMessage?, stateMachine: inout UserAuthenticationStateMachine) throws {
+    func serviceRequested(
+        service: String,
+        nextMessage expectedMessage: SSHMessage.ServiceAcceptMessage?,
+        stateMachine: inout UserAuthenticationStateMachine
+    ) throws {
         let request = SSHMessage.ServiceRequestMessage(service: service)
         let response = try assertNoThrowWithValue(stateMachine.receiveServiceRequest(request))
         XCTAssertEqual(response, expectedMessage)
     }
 
-    func serviceAccepted(service: String, nextMessage expectedMessage: SSHMessage.UserAuthRequestMessage?, userAuthPayload: UserAuthSignablePayload? = nil, stateMachine: inout UserAuthenticationStateMachine) throws {
-        var request: SSHMessage.UserAuthRequestMessage?
-
+    func serviceAccepted(
+        service: String,
+        nextMessage expectedMessage: SSHMessage.UserAuthRequestMessage?,
+        userAuthPayload: UserAuthSignablePayload? = nil,
+        stateMachine: inout UserAuthenticationStateMachine
+    ) throws {
         let future = try assertNoThrowWithValue(stateMachine.receiveServiceAccept(.init(service: service)))
         XCTAssertNotNil(future)
-        future?.whenComplete {
+        guard let future = future else {
+            return
+        }
+
+        let request = NIOLoopBoundBox<SSHMessage.UserAuthRequestMessage?>(nil, eventLoop: future.eventLoop)
+        future.whenComplete {
             switch $0 {
             case .success(let message):
-                request = message
+                request.value = message
             case .failure(let error):
                 XCTFail("Unexpected error: \(error)")
             }
@@ -153,36 +195,45 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
                 )
             )
         ) = expectedMessage.map({ $0.method }),
-           case .some(
-            .publicKey(
-                .known(
-                    authenticationAlgorithm: let actualAlgorithm,
-                    key: let actualKey,
-                    signature: let actualSignature
+            case .some(
+                .publicKey(
+                    .known(
+                        authenticationAlgorithm: let actualAlgorithm,
+                        key: let actualKey,
+                        signature: let actualSignature
+                    )
                 )
-            )
-           ) = request.map({ $0.method }),
-           let userAuthPayload = userAuthPayload
+            ) = request.value.map({ $0.method }),
+            let userAuthPayload = userAuthPayload
         {
-            XCTAssertEqual(expectedMessage!.username, request!.username)
-            XCTAssertEqual(expectedMessage!.service, request!.service)
+            XCTAssertEqual(expectedMessage!.username, request.value!.username)
+            XCTAssertEqual(expectedMessage!.service, request.value!.service)
             XCTAssertEqual(expectedAlgorithm, actualAlgorithm)
             XCTAssertEqual(expectedKey, actualKey)
             XCTAssertTrue(expectedKey.isValidSignature(actualSignature!, for: userAuthPayload))
         } else {
-            XCTAssertEqual(request, expectedMessage)
+            XCTAssertEqual(request.value, expectedMessage)
         }
     }
 
-    func authFailed(failure: SSHMessage.UserAuthFailureMessage, nextMessage expectedMessage: SSHMessage.UserAuthRequestMessage?, userAuthPayload: UserAuthSignablePayload? = nil, stateMachine: inout UserAuthenticationStateMachine) throws {
-        var request: SSHMessage.UserAuthRequestMessage?
-
+    func authFailed(
+        failure: SSHMessage.UserAuthFailureMessage,
+        nextMessage expectedMessage: SSHMessage.UserAuthRequestMessage?,
+        userAuthPayload: UserAuthSignablePayload? = nil,
+        stateMachine: inout UserAuthenticationStateMachine
+    ) throws {
         let future = try assertNoThrowWithValue(stateMachine.receiveUserAuthFailure(failure))
+
         XCTAssertNotNil(future)
-        future?.whenComplete {
+        guard let future = future else {
+            return
+        }
+
+        let request = NIOLoopBoundBox<SSHMessage.UserAuthRequestMessage?>(nil, eventLoop: future.eventLoop)
+        future.whenComplete {
             switch $0 {
             case .success(let message):
-                request = message
+                request.value = message
             case .failure(let error):
                 XCTFail("Unexpected error: \(error)")
             }
@@ -200,102 +251,169 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
                 )
             )
         ) = expectedMessage.map({ $0.method }),
-           case .some(
-            .publicKey(
-                .known(
-                    authenticationAlgorithm: let actualAlgorithm,
-                    key: let actualKey,
-                    signature: let actualSignature
+            case .some(
+                .publicKey(
+                    .known(
+                        authenticationAlgorithm: let actualAlgorithm,
+                        key: let actualKey,
+                        signature: let actualSignature
+                    )
                 )
-            )
-           ) = request.map({ $0.method }),
-           let userAuthPayload = userAuthPayload
+            ) = request.value.map({ $0.method }),
+            let userAuthPayload = userAuthPayload
         {
-            XCTAssertEqual(expectedMessage!.username, request!.username)
-            XCTAssertEqual(expectedMessage!.service, request!.service)
+            XCTAssertEqual(expectedMessage!.username, request.value!.username)
+            XCTAssertEqual(expectedMessage!.service, request.value!.service)
             XCTAssertEqual(expectedAlgorithm, actualAlgorithm)
             XCTAssertEqual(expectedKey, actualKey)
             XCTAssertTrue(expectedKey.isValidSignature(actualSignature!, for: userAuthPayload))
         } else {
-            XCTAssertEqual(request, expectedMessage)
+            XCTAssertEqual(request.value, expectedMessage)
         }
     }
 
-    func expectAuthRequestToFailSynchronously(request: SSHMessage.UserAuthRequestMessage, expecting result: SSHMessage.UserAuthFailureMessage, stateMachine: inout UserAuthenticationStateMachine) throws {
-        var message: SSHMessage.UserAuthFailureMessage?
-
+    func expectAuthRequestToFailSynchronously(
+        request: SSHMessage.UserAuthRequestMessage,
+        expecting result: SSHMessage.UserAuthFailureMessage,
+        stateMachine: inout UserAuthenticationStateMachine
+    ) throws {
         let future = try assertNoThrowWithValue(try stateMachine.receiveUserAuthRequest(request))
         XCTAssertNotNil(future)
-        future?.whenComplete {
+        guard let future = future else {
+            return
+        }
+
+        let message = NIOLoopBoundBox<SSHMessage.UserAuthFailureMessage?>(nil, eventLoop: future.eventLoop)
+        future.whenComplete {
             switch $0 {
             case .success(.failure(let response)):
-                message = response
+                message.value = response
             case .success(.publicKeyOK):
                 XCTFail("Unexpected public key ok")
             case .success(.success):
                 XCTFail("Unexpected success")
+            case .success(.disconnect):
+                XCTFail("Unexpected disconnect")
             case .failure(let error):
                 XCTFail("Unexpected error: \(error)")
             }
         }
         self.loop.run()
 
-        XCTAssertEqual(message, result)
+        XCTAssertEqual(message.value, result)
     }
 
-    func expectAuthRequestToSucceedSynchronously(request: SSHMessage.UserAuthRequestMessage, stateMachine: inout UserAuthenticationStateMachine) throws {
-        var completed = false
-
+    func expectAuthRequestToSucceedSynchronously(
+        request: SSHMessage.UserAuthRequestMessage,
+        stateMachine: inout UserAuthenticationStateMachine
+    ) throws {
         let future = try assertNoThrowWithValue(try stateMachine.receiveUserAuthRequest(request))
         XCTAssertNotNil(future)
-        future?.whenComplete {
+        guard let future = future else {
+            return
+        }
+
+        let completed = NIOLoopBoundBox(false, eventLoop: future.eventLoop)
+        future.whenComplete {
             switch $0 {
             case .success(.success):
-                completed = true
+                completed.value = true
             case .success(.publicKeyOK):
                 XCTFail("Unexpected public key ok")
             case .success(.failure):
                 XCTFail("Unexpected failure")
+            case .success(.disconnect):
+                XCTFail("Unexpected disconnect")
             case .failure(let error):
                 XCTFail("Unexpected error: \(error)")
             }
         }
         self.loop.run()
 
-        XCTAssertTrue(completed)
+        XCTAssertTrue(completed.value)
     }
 
-    func expectAuthRequestToReturnPKOKSynchronously(request: SSHMessage.UserAuthRequestMessage, expecting: SSHMessage.UserAuthPKOKMessage, stateMachine: inout UserAuthenticationStateMachine) throws {
-        var message: SSHMessage.UserAuthPKOKMessage?
-
+    func expectAuthRequestToReturnPKOKSynchronously(
+        request: SSHMessage.UserAuthRequestMessage,
+        expecting: SSHMessage.UserAuthPKOKMessage,
+        stateMachine: inout UserAuthenticationStateMachine
+    ) throws {
         let future = try assertNoThrowWithValue(try stateMachine.receiveUserAuthRequest(request))
         XCTAssertNotNil(future)
-        future?.whenComplete {
+        guard let future = future else {
+            return
+        }
+
+        let message = NIOLoopBoundBox<SSHMessage.UserAuthPKOKMessage?>(nil, eventLoop: future.eventLoop)
+        future.whenComplete {
             switch $0 {
             case .success(.publicKeyOK(let response)):
-                message = response
+                message.value = response
             case .success(.success):
                 XCTFail("Unexpected success")
             case .success(.failure):
                 XCTFail("Unexpected failure")
+            case .success(.disconnect):
+                XCTFail("Unexpected disconnect")
             case .failure(let error):
                 XCTFail("Unexpected error: \(error)")
             }
         }
         self.loop.run()
 
-        XCTAssertEqual(message, expecting)
+        XCTAssertEqual(message.value, expecting)
+    }
+
+    func expectAuthRequestToDisconnectSynchronously(
+        request: SSHMessage.UserAuthRequestMessage,
+        expectingDisconnect disconnect: SSHMessage.DisconnectMessage,
+        stateMachine: inout UserAuthenticationStateMachine
+    ) throws {
+        let future = try assertNoThrowWithValue(try stateMachine.receiveUserAuthRequest(request))
+        XCTAssertNotNil(future)
+        guard let future = future else {
+            return
+        }
+
+        let result = NIOLoopBoundBox<SSHMessage.DisconnectMessage?>(nil, eventLoop: future.eventLoop)
+        future.whenComplete {
+            switch $0 {
+            case .success(.disconnect(let d)):
+                result.value = d
+            case .success(.failure):
+                XCTFail("Unexpected plain failure")
+            case .success(.publicKeyOK):
+                XCTFail("Unexpected public key ok")
+            case .success(.success):
+                XCTFail("Unexpected success")
+            case .failure(let error):
+                XCTFail("Unexpected error: \(error)")
+            }
+        }
+        self.loop.run()
+
+        XCTAssertEqual(result.value, disconnect)
     }
 
     func testBasicHappyClientFlow() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine)
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Let's say we got a success. Happy path!
@@ -304,13 +422,23 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testBasicSadClientFlow() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine)
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Oh no, a failure!
@@ -323,13 +451,23 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testBasicSadThenHappyClientFlow() throws {
         let delegate = InfinitePasswordDelegate()
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine)
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Oh no, a failure! We'll try again.
@@ -343,13 +481,23 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testAuthMessagesAfterSuccessAreIgnored() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine)
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Let's say we got a success. Happy path!
@@ -357,24 +505,36 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
         // Ok, the following two messages should be ignored.
         XCTAssertNoThrow(try stateMachine.receiveUserAuthSuccess())
-        XCTAssertNoThrow(try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false)))
+        XCTAssertNoThrow(
+            try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))
+        )
     }
 
     func testUnsolicitedResponseBeforeInitIsInvalid() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertThrowsError(try stateMachine.receiveUserAuthSuccess()) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
-        XCTAssertThrowsError(try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))) { error in
+        XCTAssertThrowsError(
+            try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))
+        ) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
     }
 
     func testUnsolicitedResponseAfterInitBeforeSendingIsInvalid() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Let's request the first message but not deliver it.
         _ = stateMachine.beginAuthentication()
@@ -382,20 +542,32 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         XCTAssertThrowsError(try stateMachine.receiveUserAuthSuccess()) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
-        XCTAssertThrowsError(try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))) { error in
+        XCTAssertThrowsError(
+            try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))
+        ) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
     }
 
     func testUnsolicitedResponseAfterFailureBeforeNextRequestIsInvalid() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine)
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Oh no, a failure!
@@ -406,20 +578,32 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         XCTAssertThrowsError(try stateMachine.receiveUserAuthSuccess()) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
-        XCTAssertThrowsError(try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))) { error in
+        XCTAssertThrowsError(
+            try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))
+        ) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
     }
 
     func testUnsolicitedResponseAfterCompleteFailureIsInvalid() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine)
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Oh no, a failure!
@@ -433,13 +617,19 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         XCTAssertThrowsError(try stateMachine.receiveUserAuthSuccess()) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
-        XCTAssertThrowsError(try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))) { error in
+        XCTAssertThrowsError(
+            try stateMachine.receiveUserAuthFailure(.init(authentications: ["password"], partialSuccess: false))
+        ) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
     }
 
     func testServersMayNotReceiveUserAuthSuccessMessages() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Deliver a user auth success message
         XCTAssertThrowsError(try stateMachine.receiveUserAuthSuccess()) { error in
@@ -448,7 +638,11 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
     }
 
     func testServersMayNotReceiveUserAuthFailureMessages() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Deliver a user auth failure message
         let message = SSHMessage.UserAuthFailureMessage(authentications: [], partialSuccess: false)
@@ -458,68 +652,126 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
     }
 
     func testBasicServerRejections() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
         stateMachine.sendServiceAccept(serviceAccept)
 
         // User asks a question, it fails.
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        let failure = SSHMessage.UserAuthFailureMessage(authentications: ["password", "publickey", "hostbased"], partialSuccess: false)
-        try self.expectAuthRequestToFailSynchronously(request: authRequest, expecting: failure, stateMachine: &stateMachine)
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        let failure = SSHMessage.UserAuthFailureMessage(
+            authentications: ["password", "publickey", "hostbased"],
+            partialSuccess: false
+        )
+        try self.expectAuthRequestToFailSynchronously(
+            request: authRequest,
+            expecting: failure,
+            stateMachine: &stateMachine
+        )
         stateMachine.sendUserAuthFailure(failure)
 
         // User asks again, fails again.
-        try self.expectAuthRequestToFailSynchronously(request: authRequest, expecting: failure, stateMachine: &stateMachine)
+        try self.expectAuthRequestToFailSynchronously(
+            request: authRequest,
+            expecting: failure,
+            stateMachine: &stateMachine
+        )
         stateMachine.sendUserAuthFailure(failure)
     }
 
     func testManyAuthRequestsInFlightAtOnce() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
         stateMachine.sendServiceAccept(serviceAccept)
 
         // The user can ask many questions in parallel.
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        let failure = SSHMessage.UserAuthFailureMessage(authentications: ["password", "publickey", "hostbased"], partialSuccess: false)
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        let failure = SSHMessage.UserAuthFailureMessage(
+            authentications: ["password", "publickey", "hostbased"],
+            partialSuccess: false
+        )
 
-        for _ in 0 ..< 10 {
-            try self.expectAuthRequestToFailSynchronously(request: authRequest, expecting: failure, stateMachine: &stateMachine)
+        for _ in 0..<10 {
+            try self.expectAuthRequestToFailSynchronously(
+                request: authRequest,
+                expecting: failure,
+                stateMachine: &stateMachine
+            )
         }
-        for _ in 0 ..< 10 {
+        for _ in 0..<10 {
             stateMachine.sendUserAuthFailure(failure)
         }
     }
 
     func testSimpleServerHappyPath() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
         stateMachine.sendServiceAccept(serviceAccept)
 
         // We get a request.
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
         try self.expectAuthRequestToSucceedSynchronously(request: authRequest, stateMachine: &stateMachine)
         stateMachine.sendUserAuthSuccess()
     }
 
     func testServerIgnoresMessagesAfterSuccess() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
         stateMachine.sendServiceAccept(serviceAccept)
 
         // We get a request, which succeeds.
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
         try self.expectAuthRequestToSucceedSynchronously(request: authRequest, stateMachine: &stateMachine)
         stateMachine.sendUserAuthSuccess()
 
@@ -530,8 +782,16 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testClientRejectsUserAuthRequests() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
 
         XCTAssertThrowsError(try stateMachine.receiveUserAuthRequest(authRequest)) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
@@ -543,8 +803,10 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         // passwords!
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
         let challengePromise = self.loop.makePromise(of: NIOSSHUserAuthenticationOffer?.self)
-        delegate.nextAuthenticationType(availableMethods: NIOSSHAvailableUserAuthenticationMethods.all.subtracting(.password),
-                                        nextChallengePromise: challengePromise)
+        delegate.nextAuthenticationType(
+            availableMethods: NIOSSHAvailableUserAuthenticationMethods.all.subtracting(.password),
+            nextChallengePromise: challengePromise
+        )
         self.loop.run()
 
         let result = try assertNoThrowWithValue(challengePromise.futureResult.wait())
@@ -552,12 +814,20 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
     }
 
     func testBeginningAuthenticationOnServersDoesNothing() throws {
-        let stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))), loop: self.loop, sessionID: self.sessionID)
+        let stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
         XCTAssertNil(stateMachine.beginAuthentication())
     }
 
     func testRejectUnexpectedServices() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         let request = SSHMessage.ServiceRequestMessage(service: "ssh-connection")
         XCTAssertThrowsError(try stateMachine.receiveServiceRequest(request)) { error in
@@ -566,11 +836,17 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
     }
 
     func testRepeatedServiceRequestsDontWork() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
 
         // A second received service request is rejected.
         let request = SSHMessage.ServiceRequestMessage(service: "ssh-userauth")
@@ -586,7 +862,11 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         }
 
         // We get a request.
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
         try self.expectAuthRequestToSucceedSynchronously(request: authRequest, stateMachine: &stateMachine)
 
         // And here too.
@@ -602,7 +882,11 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testClientsRejectUserAuthRequests() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertThrowsError(try stateMachine.receiveServiceRequest(.init(service: "ssh-userauth"))) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
@@ -611,7 +895,11 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testClientsRejectUnexpectedAuthServices() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
@@ -624,7 +912,11 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testClientsRejectServiceAcceptOutOfSequence() throws {
         let delegate = SimplePasswordDelegate(username: "foo", password: "bar")
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Before we start the client rejects service accepts.
         let accept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
@@ -635,8 +927,14 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, stateMachine: &stateMachine)
+        )
 
         // Here the client rejects service accepts.
         XCTAssertThrowsError(try stateMachine.receiveServiceAccept(accept)) { error in
@@ -670,7 +968,11 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
     }
 
     func testServerRejectsServiceAccepts() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertThrowsError(try stateMachine.receiveServiceAccept(.init(service: "ssh-userauth"))) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
@@ -678,32 +980,52 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
     }
 
     func testUserAuthRequestsMustAskForSSHConnection() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
         stateMachine.sendServiceAccept(serviceAccept)
 
         // User asks a question, it fails.
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-something-weird", method: .password("bar"))
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-something-weird",
+            method: .password("bar")
+        )
         XCTAssertThrowsError(try stateMachine.receiveUserAuthRequest(authRequest)) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
     }
 
     func testUserAuthBeforeServiceAcceptIsRejected() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyAllServerAuthDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // User asks a question too early.
-        let authRequest = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .password("bar"))
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
         XCTAssertThrowsError(try stateMachine.receiveUserAuthRequest(authRequest)) { error in
             XCTAssertEqual((error as? NIOSSHError)?.type, .protocolViolation)
         }
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
 
         // Still not allowed here.
         XCTAssertThrowsError(try stateMachine.receiveUserAuthRequest(authRequest)) { error in
@@ -724,17 +1046,31 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
     }
 
     func privateKeyServerAuthFlow(_ newKey: NIOSSHPrivateKey) throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 1))), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 1))),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
         stateMachine.sendServiceAccept(serviceAccept)
 
         // User first issues a private key query. We auto-accept this, it doesn't affect the delegate.
-        let query = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .publicKey(.known(key: self.hostKey.publicKey, signature: nil)))
+        let query = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .publicKey(.known(key: self.hostKey.publicKey, signature: nil))
+        )
         let response = SSHMessage.UserAuthPKOKMessage(key: self.hostKey.publicKey)
-        try self.expectAuthRequestToReturnPKOKSynchronously(request: query, expecting: response, stateMachine: &stateMachine)
+        try self.expectAuthRequestToReturnPKOKSynchronously(
+            request: query,
+            expecting: response,
+            stateMachine: &stateMachine
+        )
         stateMachine.sendUserAuthPKOK(response)
 
         // Now the user issues the actual query. This fails.
@@ -746,11 +1082,22 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
             publicKey: self.hostKey.publicKey
         )
         let signature = try self.hostKey.sign(payload)
-        let request = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .publicKey(.known(key: self.hostKey.publicKey, signature: signature)))
-        try self.expectAuthRequestToFailSynchronously(request: request,
-                                                      expecting: .init(authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings, partialSuccess: false),
-                                                      stateMachine: &stateMachine)
-        stateMachine.sendUserAuthFailure(.init(authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings, partialSuccess: false))
+        let request = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .publicKey(.known(key: self.hostKey.publicKey, signature: signature))
+        )
+        try self.expectAuthRequestToFailSynchronously(
+            request: request,
+            expecting: .init(
+                authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings,
+                partialSuccess: false
+            ),
+            stateMachine: &stateMachine
+        )
+        stateMachine.sendUserAuthFailure(
+            .init(authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings, partialSuccess: false)
+        )
 
         // Ok, let's do another query with a different key type. This time we won't bother with the little preamble dance, we'll just go straight to
         // querying: this should be fine too.
@@ -762,31 +1109,58 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
             publicKey: newKey.publicKey
         )
         let newSignature = try newKey.sign(payload2)
-        let request2 = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .publicKey(.known(key: newKey.publicKey, signature: newSignature)))
+        let request2 = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .publicKey(.known(key: newKey.publicKey, signature: newSignature))
+        )
         try self.expectAuthRequestToSucceedSynchronously(request: request2, stateMachine: &stateMachine)
         stateMachine.sendUserAuthSuccess()
     }
 
     func testServerPerformsValidationsOnSignatures() throws {
-        var stateMachine = UserAuthenticationStateMachine(role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(.init(hostKeys: [self.hostKey], userAuthDelegate: DenyThenAcceptDelegate(messagesToDeny: 0))),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         // Begin by doing the service accept dance.
         let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
-        XCTAssertNoThrow(try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine))
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
         stateMachine.sendServiceAccept(serviceAccept)
 
         // We're going to sign the wrong data.
-        let signature = try self.hostKey.sign(digest: SHA256.hash(data: Array("this is not the data we should be signing".utf8)))
-        let request = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .publicKey(.known(key: self.hostKey.publicKey, signature: signature)))
-        try self.expectAuthRequestToFailSynchronously(request: request,
-                                                      expecting: .init(authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings, partialSuccess: false),
-                                                      stateMachine: &stateMachine)
-        stateMachine.sendUserAuthFailure(.init(authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings, partialSuccess: false))
+        let signature = try self.hostKey.sign(
+            digest: SHA256.hash(data: Array("this is not the data we should be signing".utf8))
+        )
+        let request = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .publicKey(.known(key: self.hostKey.publicKey, signature: signature))
+        )
+        try self.expectAuthRequestToFailSynchronously(
+            request: request,
+            expecting: .init(
+                authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings,
+                partialSuccess: false
+            ),
+            stateMachine: &stateMachine
+        )
+        stateMachine.sendUserAuthFailure(
+            .init(authentications: NIOSSHAvailableUserAuthenticationMethods.all.strings, partialSuccess: false)
+        )
     }
 
     func testPrivateKeyClientAuthFlow() throws {
         let delegate = InfinitePrivateKeyDelegate()
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
@@ -799,13 +1173,29 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
             publicKey: delegate.key.publicKey
         )
         let signature = try delegate.key.sign(dataToSign)
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .publicKey(.known(key: delegate.key.publicKey, signature: signature)))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, userAuthPayload: dataToSign, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .publicKey(.known(key: delegate.key.publicKey, signature: signature))
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(
+                service: "ssh-userauth",
+                nextMessage: firstMessage,
+                userAuthPayload: dataToSign,
+                stateMachine: &stateMachine
+            )
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Oh no, a failure! We'll try again.
         let failure = SSHMessage.UserAuthFailureMessage(authentications: ["publickey"], partialSuccess: false)
-        try self.authFailed(failure: failure, nextMessage: firstMessage, userAuthPayload: dataToSign, stateMachine: &stateMachine)
+        try self.authFailed(
+            failure: failure,
+            nextMessage: firstMessage,
+            userAuthPayload: dataToSign,
+            stateMachine: &stateMachine
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Let's say we got a success. Happy path!
@@ -814,7 +1204,11 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
 
     func testCertificateClientAuthFlow() throws {
         let delegate = try InfiniteCertificateDelegate()
-        var stateMachine = UserAuthenticationStateMachine(role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())), loop: self.loop, sessionID: self.sessionID)
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .client(.init(userAuthDelegate: delegate, serverAuthDelegate: AcceptAllHostKeysDelegate())),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
 
         XCTAssertNoThrow(try self.beginAuthentication(stateMachine: &stateMachine))
         stateMachine.sendServiceRequest(.init(service: "ssh-userauth"))
@@ -829,16 +1223,252 @@ final class UserAuthenticationStateMachineTests: XCTestCase {
         )
         let signature = try delegate.privateKey.sign(dataToSign)
 
-        let firstMessage = SSHMessage.UserAuthRequestMessage(username: "foo", service: "ssh-connection", method: .publicKey(.known(key: NIOSSHPublicKey(delegate.certifiedKey), signature: signature)))
-        XCTAssertNoThrow(try self.serviceAccepted(service: "ssh-userauth", nextMessage: firstMessage, userAuthPayload: dataToSign, stateMachine: &stateMachine))
+        let firstMessage = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .publicKey(.known(key: NIOSSHPublicKey(delegate.certifiedKey), signature: signature))
+        )
+        XCTAssertNoThrow(
+            try self.serviceAccepted(
+                service: "ssh-userauth",
+                nextMessage: firstMessage,
+                userAuthPayload: dataToSign,
+                stateMachine: &stateMachine
+            )
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Oh no, a failure! We'll try again.
         let failure = SSHMessage.UserAuthFailureMessage(authentications: ["publickey"], partialSuccess: false)
-        try self.authFailed(failure: failure, nextMessage: firstMessage, userAuthPayload: dataToSign, stateMachine: &stateMachine)
+        try self.authFailed(
+            failure: failure,
+            nextMessage: firstMessage,
+            userAuthPayload: dataToSign,
+            stateMachine: &stateMachine
+        )
         stateMachine.sendUserAuthRequest(firstMessage)
 
         // Let's say we got a success. Happy path!
         XCTAssertNoThrow(try stateMachine.receiveUserAuthSuccess())
+    }
+
+    func testServerDisconnectsAfterMaxAuthAttempts() throws {
+        let maxAttempts = 4
+        var config: SSHServerConfiguration = .init(
+            hostKeys: [self.hostKey],
+            userAuthDelegate: DenyAllServerAuthDelegate(),
+        )
+        config.maxAuthAttempts = maxAttempts
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(config),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
+
+        let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
+        stateMachine.sendServiceAccept(serviceAccept)
+
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        let failure = SSHMessage.UserAuthFailureMessage(
+            authentications: ["password", "publickey", "hostbased"],
+            partialSuccess: false
+        )
+
+        // The cap allows exactly `maxAttempts` requests; each is rejected one at a time.
+        for _ in 0..<maxAttempts {
+            try self.expectAuthRequestToFailSynchronously(
+                request: authRequest,
+                expecting: failure,
+                stateMachine: &stateMachine
+            )
+            stateMachine.sendUserAuthFailure(failure)
+        }
+
+        // The next request trips the cap and disconnects.
+        let disconnect = SSHMessage.DisconnectMessage(
+            reason: 11,
+            description: "Too many authentication failures",
+            tag: ""
+        )
+        try self.expectAuthRequestToDisconnectSynchronously(
+            request: authRequest,
+            expectingDisconnect: disconnect,
+            stateMachine: &stateMachine
+        )
+    }
+
+    func testServerIgnoresRequestsAfterDisconnect() throws {
+        let maxAttempts = 4
+        var config: SSHServerConfiguration = .init(
+            hostKeys: [self.hostKey],
+            userAuthDelegate: DenyAllServerAuthDelegate(),
+        )
+        config.maxAuthAttempts = maxAttempts
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(config),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
+
+        let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
+        stateMachine.sendServiceAccept(serviceAccept)
+
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        let failure = SSHMessage.UserAuthFailureMessage(
+            authentications: ["password", "publickey", "hostbased"],
+            partialSuccess: false
+        )
+
+        for _ in 0..<maxAttempts {
+            try self.expectAuthRequestToFailSynchronously(
+                request: authRequest,
+                expecting: failure,
+                stateMachine: &stateMachine
+            )
+            stateMachine.sendUserAuthFailure(failure)
+        }
+
+        // Trip the cap.
+        let disconnect = SSHMessage.DisconnectMessage(
+            reason: 11,
+            description: "Too many authentication failures",
+            tag: ""
+        )
+        try self.expectAuthRequestToDisconnectSynchronously(
+            request: authRequest,
+            expectingDisconnect: disconnect,
+            stateMachine: &stateMachine
+        )
+
+        // A late in-flight request must be ignored, not trapped.
+        XCTAssertNil(try stateMachine.receiveUserAuthRequest(authRequest))
+
+        // A late service request must also be ignored.
+        XCTAssertNil(try stateMachine.receiveServiceRequest(.init(service: "ssh-userauth")))
+    }
+
+    func testProbesCountTowardTheCap() throws {
+        let maxAttempts = 4
+        var config: SSHServerConfiguration = .init(
+            hostKeys: [self.hostKey],
+            userAuthDelegate: DenyAllServerAuthDelegate(),
+        )
+        config.maxAuthAttempts = maxAttempts
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(config),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
+
+        let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
+        stateMachine.sendServiceAccept(serviceAccept)
+
+        let password = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+        let failure = SSHMessage.UserAuthFailureMessage(
+            authentications: ["password", "publickey", "hostbased"],
+            partialSuccess: false
+        )
+
+        // Use up all but one of the budget with rejected password attempts.
+        for _ in 0..<(maxAttempts - 1) {
+            try self.expectAuthRequestToFailSynchronously(
+                request: password,
+                expecting: failure,
+                stateMachine: &stateMachine
+            )
+            stateMachine.sendUserAuthFailure(failure)
+        }
+
+        // A public-key probe (no signature) returns PK_OK — and still consumes the last unit of budget.
+        let probeKey = NIOSSHPrivateKey(p256Key: .init()).publicKey
+        let probe = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .publicKey(.known(key: probeKey, signature: nil))
+        )
+        try self.expectAuthRequestToReturnPKOKSynchronously(
+            request: probe,
+            expecting: .init(key: probeKey),
+            stateMachine: &stateMachine
+        )
+        stateMachine.sendUserAuthPKOK(.init(key: probeKey))
+
+        // Budget is now exhausted: the next request — even another probe — disconnects.
+        let disconnect = SSHMessage.DisconnectMessage(
+            reason: 11,
+            description: "Too many authentication failures",
+            tag: ""
+        )
+        try self.expectAuthRequestToDisconnectSynchronously(
+            request: probe,
+            expectingDisconnect: disconnect,
+            stateMachine: &stateMachine
+        )
+    }
+
+    func testPipelinedRequestsCannotBypassTheCap() throws {
+        let maxAttempts = 4
+        var config: SSHServerConfiguration = .init(
+            hostKeys: [self.hostKey],
+            userAuthDelegate: DenyAllServerAuthDelegate(),
+        )
+        config.maxAuthAttempts = maxAttempts
+        var stateMachine = UserAuthenticationStateMachine(
+            role: .server(config),
+            loop: self.loop,
+            sessionID: self.sessionID
+        )
+
+        let serviceAccept = SSHMessage.ServiceAcceptMessage(service: "ssh-userauth")
+        XCTAssertNoThrow(
+            try self.serviceRequested(service: "ssh-userauth", nextMessage: serviceAccept, stateMachine: &stateMachine)
+        )
+        stateMachine.sendServiceAccept(serviceAccept)
+
+        let authRequest = SSHMessage.UserAuthRequestMessage(
+            username: "foo",
+            service: "ssh-connection",
+            method: .password("bar")
+        )
+
+        // Pipeline the entire budget WITHOUT answering any request, so each is counted on
+        // enqueue while all prior ones are still in flight (pending grows to the full budget).
+        // This proves the cap gates on the accumulated `attempts`, not on `pending`.
+        for _ in 0..<maxAttempts {
+            XCTAssertNotNil(try stateMachine.receiveUserAuthRequest(authRequest))
+        }
+
+        // The next enqueue trips the cap synchronously, even though nothing has been answered.
+        let disconnect = SSHMessage.DisconnectMessage(
+            reason: 11,
+            description: "Too many authentication failures",
+            tag: ""
+        )
+        try self.expectAuthRequestToDisconnectSynchronously(
+            request: authRequest,
+            expectingDisconnect: disconnect,
+            stateMachine: &stateMachine
+        )
     }
 }

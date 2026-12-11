@@ -16,8 +16,9 @@ import Crypto
 import Foundation
 import NIOCore
 import NIOEmbedded
-@testable import NIOSSH
 import XCTest
+
+@testable import NIOSSH
 
 final class RSACertificateAuthenticationTests: XCTestCase {
     override func setUp() {
@@ -93,13 +94,15 @@ final class RSACertificateAuthenticationTests: XCTestCase {
         let request = try SSHMessage.UserAuthRequestMessage(request: offer, sessionID: sessionID)
         let message = SSHMessage.userAuthRequest(request)
 
-        guard case .publicKey(
-            .known(
-                authenticationAlgorithm: let authenticationAlgorithm,
-                key: let publicKey,
-                signature: .some(let signature)
-            )
-        ) = request.method else {
+        guard
+            case .publicKey(
+                .known(
+                    authenticationAlgorithm: let authenticationAlgorithm,
+                    key: let publicKey,
+                    signature: .some(let signature)
+                )
+            ) = request.method
+        else {
             return XCTFail("expected signed public-key authentication")
         }
         XCTAssertEqual(authenticationAlgorithm, TestRSAAlgorithms.sha256Certificate)
@@ -181,9 +184,11 @@ final class RSACertificateAuthenticationTests: XCTestCase {
             sessionID: ByteBuffer(repeating: 0x2a, count: 32)
         )
 
-        guard case .publicKey(
-            .known(authenticationAlgorithm: let algorithm, key: _, signature: let signature)
-        ) = request.method else {
+        guard
+            case .publicKey(
+                .known(authenticationAlgorithm: let algorithm, key: _, signature: let signature)
+            ) = request.method
+        else {
             return XCTFail("expected a signed public-key request")
         }
         XCTAssertEqual(algorithm, TestRSAAlgorithms.sha256)
@@ -206,9 +211,11 @@ final class RSACertificateAuthenticationTests: XCTestCase {
             sessionID: ByteBuffer(repeating: 0x17, count: 32)
         )
 
-        guard case .publicKey(
-            .known(authenticationAlgorithm: _, key: _, signature: let signature)
-        ) = request.method else {
+        guard
+            case .publicKey(
+                .known(authenticationAlgorithm: _, key: _, signature: let signature)
+            ) = request.method
+        else {
             return XCTFail("expected a signed public-key request")
         }
         XCTAssertEqual(signature?.signaturePrefix, TestRSAAlgorithms.sha256)
@@ -412,13 +419,15 @@ final class RSACertificateAuthenticationTests: XCTestCase {
         guard case .userAuthRequest(let parsedRequest) = try XCTUnwrap(packet.readSSHMessage()) else {
             return XCTFail("expected a parsed user-auth request")
         }
-        guard case .publicKey(
-            .known(
-                authenticationAlgorithm: let authenticationAlgorithm,
-                key: let parsedKey,
-                signature: .some(let parsedSignature)
-            )
-        ) = parsedRequest.method else {
+        guard
+            case .publicKey(
+                .known(
+                    authenticationAlgorithm: let authenticationAlgorithm,
+                    key: let parsedKey,
+                    signature: .some(let parsedSignature)
+                )
+            ) = parsedRequest.method
+        else {
             return XCTFail("expected a signed public-key request")
         }
         let parsedCertificate = try XCTUnwrap(NIOSSHCertifiedPublicKey(parsedKey))
@@ -538,11 +547,13 @@ private final class AcceptRSACertificateDelegate: NIOSSHServerUserAuthentication
     }
 }
 
-private extension SSHMessage.UserAuthRequestMessage {
-    var authenticationAlgorithm: String? {
-        guard case .publicKey(
-            .known(authenticationAlgorithm: let algorithm, key: _, signature: _)
-        ) = self.method else {
+extension SSHMessage.UserAuthRequestMessage {
+    fileprivate var authenticationAlgorithm: String? {
+        guard
+            case .publicKey(
+                .known(authenticationAlgorithm: let algorithm, key: _, signature: _)
+            ) = self.method
+        else {
             return nil
         }
         return algorithm

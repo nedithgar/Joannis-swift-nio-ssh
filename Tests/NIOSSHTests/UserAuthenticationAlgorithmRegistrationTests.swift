@@ -12,8 +12,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-@testable import NIOSSH
 import XCTest
+
+@testable import NIOSSH
 
 final class UserAuthenticationAlgorithmRegistrationTests: XCTestCase {
     private enum PublicKeyParserA {}

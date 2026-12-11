@@ -26,8 +26,7 @@ final class OpenSSHRSACertificateInteropTests: XCTestCase {
         let netcat = "/usr/bin/nc"
         let openSSL = "/usr/bin/openssl"
         for executable in [sshKeygen, sshd, netcat, openSSL]
-        where !FileManager.default.isExecutableFile(atPath: executable)
-        {
+        where !FileManager.default.isExecutableFile(atPath: executable) {
             throw XCTSkip("OpenSSH interoperability tool is unavailable: \(executable)")
         }
 
@@ -131,39 +130,49 @@ final class OpenSSHRSACertificateInteropTests: XCTestCase {
             return
         }
 
-        let successPromise = group.next().makePromise(of: Void.self)
-        let authenticationDelegate = OpenSSHCertificateClientAuthDelegate(
-            username: username,
-            privateKey: .init(custom: privateKey),
-            certificate: certifiedPublicKey
-        )
-        let observer = OpenSSHAuthenticationObserver(successPromise: successPromise)
-        let bootstrap = ClientBootstrap(group: group)
-            .channelInitializer { channel in
-                channel.pipeline.addHandlers([
-                    NIOSSHHandler(
-                        role: .client(
-                            .init(
-                                userAuthDelegate: authenticationDelegate,
-                                serverAuthDelegate: OpenSSHAcceptAllHostKeysDelegate()
-                            )
-                        ),
-                        allocator: channel.allocator,
-                        inboundChildChannelInitializer: nil
+        let eventLoop = group.next()
+        let successPromise = eventLoop.makePromise(of: Void.self)
+        let state = try eventLoop.submit {
+            NIOLoopBound(
+                (
+                    authenticationDelegate: OpenSSHCertificateClientAuthDelegate(
+                        username: username,
+                        privateKey: .init(custom: privateKey),
+                        certificate: certifiedPublicKey
                     ),
-                    observer,
-                ])
+                    observer: OpenSSHAuthenticationObserver(successPromise: successPromise)
+                ),
+                eventLoop: eventLoop
+            )
+        }.wait()
+        let bootstrap = ClientBootstrap(group: eventLoop)
+            .channelInitializer { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.addHandlers([
+                        NIOSSHHandler(
+                            role: .client(
+                                .init(
+                                    userAuthDelegate: state.value.authenticationDelegate,
+                                    serverAuthDelegate: OpenSSHAcceptAllHostKeysDelegate()
+                                )
+                            ),
+                            allocator: channel.allocator,
+                            inboundChildChannelInitializer: nil
+                        ),
+                        state.value.observer,
+                    ])
+                }
             }
 
         let channel = try bootstrap.connect(host: "127.0.0.1", port: port).wait()
         defer { try? channel.close().wait() }
         let timeout = channel.eventLoop.scheduleTask(in: .seconds(10)) {
-            observer.failIfPending(OpenSSHInteropError.authenticationTimedOut)
+            state.value.observer.failIfPending(OpenSSHInteropError.authenticationTimedOut)
         }
         defer { timeout.cancel() }
 
         try successPromise.futureResult.wait()
-        XCTAssertEqual(authenticationDelegate.offerCount, 1)
+        XCTAssertEqual(try eventLoop.submit { state.value.authenticationDelegate.offerCount }.wait(), 1)
     }
 
     private func unusedLoopbackPort(group: EventLoopGroup) throws -> Int {
